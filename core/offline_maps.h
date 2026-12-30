@@ -60,7 +60,8 @@ typedef struct om_labels om_labels;
 /* The names for a view, the most important first, none on top of another. Sizes are in units of the style.
    `measure` gives the room a text takes; the numbers of a text are the same for the same text, kind and size. */
 typedef void (*om_measure)(void *with, const om_label *label, float *width, float *height);
-typedef struct om_view { om_point center; double zoom; float width, height; uint32_t show; } om_view;
+/* `text`: how much larger than usual names are, .5 to 3; 0 is 1. Symbols stay as they are. */
+typedef struct om_view { om_point center; double zoom; float width, height; uint32_t show; float text; } om_view;
 om_status       om_place_labels(om_map *map, om_view view, om_measure measure, void *measure_with, om_stop stop, void *stop_with, om_labels **labels);
 int32_t         om_label_count(const om_labels *labels);
 const om_label *om_label_at(const om_labels *labels, int32_t i);

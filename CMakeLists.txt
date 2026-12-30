@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(OfflineMaps VERSION 0.6.0 LANGUAGES C CXX)
+project(OfflineMaps VERSION 0.7.0 LANGUAGES C CXX)
 include(CTest)
 option(OFFLINE_MAPS_GUI "Build the Qt desktop preview" ON)
 set(CMAKE_C_STANDARD 17)

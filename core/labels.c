@@ -61,7 +61,7 @@ struct om_labels {
 };
 typedef struct maker {
     om_labels *out;
-    float width, height, zoom;
+    float width, height, zoom, text;     /* text: how much larger than usual names are */
     double scale;                        /* of the world, in units of the style */
     om_point center;
     int32_t columns, rows, *cells;
@@ -171,7 +171,7 @@ static void at_symbol(maker *m, const class *c, const candidate *k, om_label l) 
     const char *name = l.text;
     put(m, &l, 0, x, y);
     if (!name || !*name || m->zoom < c->least || m->failed || m->out->count >= MOST) return;
-    l = (om_label){.kind = OM_LABEL_SYMBOL_NAME, .color = c->color, .opacity = 1, .size = 10.5f, .text = name};
+    l = (om_label){.kind = OM_LABEL_SYMBOL_NAME, .color = c->color, .opacity = 1, .size = 10.5f * m->text, .text = name};
     m->measure(m->with, &l, &l.width, &l.height);
     const float w = l.width / 2 + 2, top = y + r + 1;
     const box under = {x - w, top, x + w, top + l.height, 0};
@@ -346,6 +346,7 @@ static void place_all(maker *m, uint32_t show, const om_founds *founds, const in
                 if (l.size < 9) continue;
                 l.size = fmaxf(l.size, 10.5f);
             }
+            if (c->shape != SYMBOL) l.size *= m->text;
             if (c->fade1) l.opacity = fmaxf(0, fminf(1, (c->fade1 - m->zoom) / (c->fade1 - c->fade0)));
             if (l.opacity < .05f) continue;
             if (c->shape == SYMBOL) at_symbol(m, c, k, l); else if (c->shape == POINT) at_point(m, c, k, l); else on_line(m, c, k, l);
@@ -357,8 +358,8 @@ static void place_all(maker *m, uint32_t show, const om_founds *founds, const in
 om_status om_place_labels(om_map *map, om_view v, om_measure measure, void *measure_with, om_stop stop, void *stop_with, om_labels **labels) {
     if (!labels) return OM_ERR_ARGUMENT;
     *labels = NULL;
-    if (!map || !measure || !(v.width > 0 && v.width <= 16384 && v.height > 0 && v.height <= 16384) || !(v.zoom >= 0 && v.zoom <= 24)) return OM_ERR_ARGUMENT;
-    maker m = {.width = v.width, .height = v.height, .zoom = (float)v.zoom, .scale = 512 * pow(2, v.zoom), .center = v.center, .measure = measure, .with = measure_with};
+    if (!map || !measure || !(v.width > 0 && v.width <= 16384 && v.height > 0 && v.height <= 16384) || !(v.zoom >= 0 && v.zoom <= 24) || !(v.text == 0 || (v.text >= .5f && v.text <= 3))) return OM_ERR_ARGUMENT;
+    maker m = {.width = v.width, .height = v.height, .zoom = (float)v.zoom, .text = v.text ? v.text : 1, .scale = 512 * pow(2, v.zoom), .center = v.center, .measure = measure, .with = measure_with};
     m.columns = (int32_t)ceilf(v.width / CELL);
     m.rows = (int32_t)ceilf(v.height / CELL);
     m.cells = malloc((size_t)m.columns * m.rows * sizeof *m.cells);

@@ -6,7 +6,7 @@ add_library(offline_maps_vm STATIC ../viewmodels/map_model.cpp ../viewmodels/map
 target_include_directories(offline_maps_vm PUBLIC ../viewmodels ../services)
 target_link_libraries(offline_maps_vm PUBLIC Qt6::Core Qt6::Network offline_maps_core)
 configure_file(icon.rc.in "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" @ONLY)
-qt_add_executable(OfflineMapsC17 WIN32 "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" layers_panel.cpp layers_panel.hpp main.cpp main_window.cpp main_window.hpp map_lettering.cpp map_lettering.hpp
+qt_add_executable(OfflineMapsC17 WIN32 "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" layers_panel.cpp layers_panel.hpp text_size.hpp main.cpp main_window.cpp main_window.hpp map_lettering.cpp map_lettering.hpp
     map_view.cpp map_view.hpp maps_window.cpp maps_window.hpp marks.hpp placement.hpp search_panel.cpp search_panel.hpp smoke.cpp smoke.hpp theme.hpp)
 target_link_libraries(OfflineMapsC17 PRIVATE offline_maps_vm Qt6::Widgets shell32)
 if(MSVC)

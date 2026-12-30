@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     if (ok && zoom >= 0 && std::abs(at.x) <= 180 && std::abs(at.y) <= 86) model.show(at, zoom);
     else if (original.zoom >= 0) model.show({original.lon, original.lat}, original.zoom);
     else model.world();
-    if (smoke >= 0) checkWindow(app, window, model, search, places, args.value(smoke + 1), args.value(smoke + 2), args.value(smoke + 3));
+    if (smoke >= 0) checkWindow(app, window, model, search, places, settings, args.value(smoke + 1), args.value(smoke + 2), args.value(smoke + 3));
     window.show();
     const QString chosen = settings.text("maps");
     window.openMaps(smoke >= 0 ? args.value(smoke + 1) : chosen.isEmpty() ? original.folder : chosen);

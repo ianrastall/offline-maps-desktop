@@ -1,4 +1,5 @@
 #include "smoke.hpp"
+#include "text_size.hpp"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QMouseEvent>
@@ -8,7 +9,7 @@
 #include <cstdio>
 #include <set>
 
-static void check(QApplication &app, MainWindow &window, MapModel &model, SearchModel &search, PlacesModel &places, bool opened, const QString &maps, const QString &pictures, const QString &view) {
+static void check(QApplication &app, MainWindow &window, MapModel &model, SearchModel &search, PlacesModel &places, Settings &settings, bool opened, const QString &maps, const QString &pictures, const QString &view) {
     bool ok = true;
     auto *map = window.findChild<MapView *>();
     auto expect = [&](bool good, const char *what) { if (!good) { ok = false; fprintf(stderr, "Not as expected: %s\n", what); } };
@@ -165,6 +166,31 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
     }
     expect(places.state() == PlacesModel::Looking, "there was one to click");
     places.close();
+
+    // The size of the text on the map
+    const auto sized = [&](const QString &text) { for (auto *b : window.findChildren<QPushButton *>()) if (b->text() == text) return b; return static_cast<QPushButton *>(nullptr); };
+    const auto sizes = [&](bool symbol) { float most = 0; for (const auto &n : model.names()) if ((n.label.kind == OM_LABEL_SYMBOL) == symbol) most = std::max(most, n.label.size); return most; };
+    model.show({-105.279, 40.0175}, 15.5);
+    wait("text of the usual size");
+    const float usual = sizes(false), signs = sizes(true);
+    const size_t many = model.names().size();
+    save("text 100");
+    expect(model.textSize() == 100 && usual > 0, "the usual size at first");
+    for (int i = 0; i < 5; ++i) if (sized("A+")->isEnabled()) press("A+");
+    wait("large text");
+    save("text 200");
+    expect(model.textSize() == 200 && !sized("A+")->isEnabled() && sized("A−")->isEnabled(), "A+ up to twice the size");
+    expect(std::abs(sizes(false) - 2 * usual) < .1 && sizes(true) == signs && model.names().size() < many, "names are twice as large, symbols as before");
+    expect(settings.number("text", 0, 0, 999) == 200, "the size is remembered");
+    model.setTextSize(100);
+    { TextSize again(model, settings); }
+    expect(model.textSize() == 200, "and used the next time");
+    for (int i = 0; i < 9; ++i) if (sized("A−")->isEnabled()) press("A−");
+    wait("small text");
+    save("text 80");
+    expect(model.textSize() == 80 && !sized("A−")->isEnabled() && settings.number("text", 0, 0, 999) == 80, "A− down to a little less than usual");
+    press("A+");
+    expect(model.textSize() == 100, "and back");
     model.show({179.9, 52}, 4);
     wait("across the 180th meridian");
     save("meridian");
@@ -305,8 +331,8 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
     app.exit(ok ? 0 : 1);
 }
 
-void checkWindow(QApplication &app, MainWindow &window, MapModel &model, SearchModel &search, PlacesModel &places, const QString &maps, const QString &pictures, const QString &view) {
-    QObject::connect(&model, &MapModel::opened, &window, [&app, &window, &model, &search, &places, maps, pictures, view](bool ok) {
-        QTimer::singleShot(0, &window, [&app, &window, &model, &search, &places, maps, pictures, view, ok] { check(app, window, model, search, places, ok, maps, pictures, view); });
+void checkWindow(QApplication &app, MainWindow &window, MapModel &model, SearchModel &search, PlacesModel &places, Settings &settings, const QString &maps, const QString &pictures, const QString &view) {
+    QObject::connect(&model, &MapModel::opened, &window, [&app, &window, &model, &search, &places, &settings, maps, pictures, view](bool ok) {
+        QTimer::singleShot(0, &window, [&app, &window, &model, &search, &places, &settings, maps, pictures, view, ok] { check(app, window, model, search, places, settings, ok, maps, pictures, view); });
     }, Qt::SingleShotConnection);
 }

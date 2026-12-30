@@ -240,6 +240,38 @@ static void naming(om_map *m) {
     EXPECT(n > 20 && asked >= n, "enough names");
     EXPECT(om_place_labels(m, v, measure, &asked, NULL, NULL, &again) == OM_OK && om_label_count(again) == n, "the same names again");
     om_labels_close(again);
+    /* The same place with other sizes: the text grows, the signs of roads with it, and still nothing is on top of another. */
+    int32_t before = 0x7fffffff;
+    for (int32_t step = 0; step < 3; ++step) {
+        om_view w = v;
+        w.text = step == 0 ? .8f : step == 1 ? 1.5f : 2;
+        EXPECT(om_place_labels(m, w, measure, &asked, NULL, NULL, &again) == OM_OK, "names of another size");
+        const int32_t many = om_label_count(again);
+        int32_t both = 0;
+        bool grown = true;
+        apart = true;
+        for (int32_t i = 0; i < many; ++i) {
+            const om_label *a = om_label_at(again, i);
+            for (int32_t k = 0; k < n; ++k) {
+                const om_label *b = om_label_at(l, k);
+                if (a->kind != b->kind || strcmp(a->text, b->text)) continue;
+                ++both;
+                grown &= fabsf(a->size - b->size * w.text) < .01f;
+                break;
+            }
+            for (int32_t k = 0; k < i; ++k) {
+                const om_label *b = om_label_at(again, k);
+                if (a->angle == 0 && b->angle == 0) apart &= fabs((a->at.x - b->at.x) * scale) >= (a->width + b->width) / 2 || fabs((a->at.y - b->at.y) * scale) >= (a->height + b->height) / 2;
+            }
+        }
+        EXPECT(both > 5 && grown, "as much larger as asked");
+        EXPECT(apart && many > 5 && many <= before, "fewer fit, and none on another");
+        before = many;
+        om_labels_close(again);
+    }
+    om_view wrong = v;
+    wrong.text = 9;
+    EXPECT(om_place_labels(m, wrong, measure, &asked, NULL, NULL, &again) == OM_ERR_ARGUMENT, "refuses a nonsensical size");
     om_labels_close(l);
     EXPECT(om_place_labels(m, (om_view){v.center, 11, 900, 600}, measure, &asked, NULL, NULL, &l) == OM_OK && om_label_count(l) && !strcmp(om_label_at(l, 0)->text, "Andorra la Vella"), "the capital comes first");
     om_labels_close(l);

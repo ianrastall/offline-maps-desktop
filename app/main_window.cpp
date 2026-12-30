@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 #include "placement.hpp"
+#include "text_size.hpp"
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
@@ -110,6 +111,7 @@ MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places
         b->setFont(big);
         b->setFixedHeight(40);
     }
+    column->addWidget(new TextSize(model_, settings_));
     add(tr("World"), tr("Show the whole world"), [this] { model_.world(); })->setFixedHeight(34);
 
     layersButton_ = new QPushButton(tr("&Layers"), map_);

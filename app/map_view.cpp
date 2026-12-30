@@ -70,12 +70,17 @@ static QPointF onScreen(const MapModel &m, om_point degrees) {
 }
 void MapView::paintPlaces(QPainter &p) {
     const QRectF room = QRectF(rect()).adjusted(-20, -20, 20, 40);
+    const qreal larger = model_.textSize() / 100.0;
+    QFont f = font();
+    f.setPointSizeF(f.pointSizeF() * larger);
+    p.setFont(f);
+    const QFontMetrics m(f);
     for (const Spot &s : stars_) {
         const QPointF at = onScreen(model_, s.at);
         if (!room.contains(at)) continue;
         if (model_.zoom() >= 11) {
-            const QString text = fontMetrics().elidedText(s.title, Qt::ElideRight, 200);
-            const QRectF pill(at.x() + 13, at.y() - fontMetrics().height() / 2.0 - 2, fontMetrics().horizontalAdvance(text) + 12, fontMetrics().height() + 4);
+            const QString text = m.elidedText(s.title, Qt::ElideRight, int(200 * larger));
+            const QRectF pill(at.x() + 13, at.y() - m.height() / 2.0 - 2, m.horizontalAdvance(text) + 12, m.height() + 4);
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(20, 22, 26, 215));
             p.drawRoundedRect(pill, 4, 4);

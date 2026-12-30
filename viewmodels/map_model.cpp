@@ -131,7 +131,14 @@ void MapModel::setLayers(uint32_t show) {
     refresh();
     emit changed();
 }
-om_view MapModel::view(double around) const { return {at_, zoom_, float(size_.width() + 2 * around), float(size_.height() + 2 * around), show_}; }
+void MapModel::setTextSize(int percent) {
+    const int size = *std::ranges::min_element(textSizes, {}, [=](int s) { return std::abs(s - percent); });
+    if (size == text_) return;
+    text_ = size;
+    refresh();
+    emit changed();
+}
+om_view MapModel::view(double around) const { return {at_, zoom_, float(size_.width() + 2 * around), float(size_.height() + 2 * around), show_, float(text_) / 100}; }
 uint32_t MapModel::available() const { return om_available(map_.get(), view(0)); }
 QString MapModel::credits(QString *full) const {
     char line[600] = "", all[8000] = "";
@@ -206,7 +213,7 @@ void MapModel::refresh() {
         j = jobs_.erase(j);
     }
     const QPointF off((at_.x - named_.at.x) * across(), (at_.y - named_.at.y) * across());
-    if (named_.zoom != zoom_ || named_.size != size_ || named_.ratio != ratio_ || named_.show != show_ || std::abs(off.x()) > margin / 2 || std::abs(off.y()) > margin / 2) {
+    if (named_.zoom != zoom_ || named_.size != size_ || named_.ratio != ratio_ || named_.show != show_ || named_.text != text_ || std::abs(off.x()) > margin / 2 || std::abs(off.y()) > margin / 2) {
         if (!nameTimer_.isActive()) nameTimer_.start();
     }
 }
@@ -215,7 +222,7 @@ void MapModel::name() {
     if (!map_ || moving()) return;
     if (naming_) *naming_ = true;
     Flag flag = naming_ = std::make_shared<std::atomic<bool>>(false);
-    named_ = {at_, zoom_, size_, ratio_, show_};
+    named_ = {at_, zoom_, size_, ratio_, show_, text_};
     const om_view view = this->view(margin);
     namers_.start([this, flag, view, map = map_, ratio = ratio_] {
         om_labels *found = nullptr;

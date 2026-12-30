@@ -1,6 +1,6 @@
 # Handoff
 
-**State** 30 December 2026: version 0.6.0, steps 1 to 4 of [the plan](docs/migration.md) but for a setting for the text size, and the downloads of step 5. It is committed locally and installed on this computer beside the original. Nothing is published. Release and Debug 7/7.
+**State** 30 December 2026: version 0.7.0, steps 1 to 4 of [the plan](docs/migration.md) and the downloads of step 5. It is committed locally and installed on this computer beside the original. Nothing is published. Release and Debug 7/7.
 
 ## How it fits together
 
@@ -21,6 +21,7 @@
 ## To know
 
 - The maps of neighbours overlap by up to 160 km with the same contents, so nothing says for certain in which region a town lies. Search names a region only if all that have the town agree; of two in one country it names the country.
+- The size of the text (`text` in the settings, 80 to 200) is `om_view.text`: the core makes the names larger before it looks for room, so none lie on another, and fewer fit. Symbols stay as they are.
 - `near` is a macro of `windows.h`; hence `om_hit.within`.
 - Letters are compared with the ICU of Windows (`icu.dll`, from Windows 10 1903).
 - Map packages are opened with `immutable=1` through the SQLite in Windows (`winsqlite3`): no locks, no writing. Keep it so. Only `store.c` and `downloads.cpp` write into the map folder. Test them with folders of their own, never with the maps of the user. Another program, such as a virus scanner, may have a new file open for a moment: `files_windows.c` tries again for half a second.

@@ -12,7 +12,7 @@ It shows the maps on your disk, those of Offline Maps included, and a map of the
 
 ## Using it
 
-Drag to move, scroll or double-click to zoom. **World** shows everything. **Layers** says what the colours and symbols mean and switches each layer on or off. Click a symbol to see what it is. Right-click saves a place or copies its coordinates.
+Drag to move, scroll or double-click to zoom. **A−** and **A+** make the text on the map smaller or larger. **World** shows everything. **Layers** says what the colours and symbols mean and switches each layer on or off. Click a symbol to see what it is. Right-click saves a place or copies its coordinates.
 
 **Search** at the top left takes a town, a street, an address, a kind of place such as "gas station", or coordinates; add a town to a street to find it there. Enter goes to the first result, and **Save Place…** keeps it. **Saved Places** lists what you have saved, also as stars on the map. Places saved in Offline Maps are taken over; its own file is not changed.
 

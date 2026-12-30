@@ -55,6 +55,9 @@ public:
     void world();
     void setLayers(uint32_t show);                               // OM_SHOW_…, and OM_FEET
     uint32_t layers() const { return show_; }
+    static constexpr int textSizes[] = {80, 100, 125, 150, 175, 200};
+    void setTextSize(int percent);                               // of names; becomes the closest of these
+    int textSize() const { return text_; }
     uint32_t available() const;                                  // what is installed where the view is
     QString credits(QString *full) const;                        // for what is laid on the map in this view
     bool moving() const { return zooming_.state() == QAbstractAnimation::Running; }
@@ -98,6 +101,7 @@ private:
     om_point at_{.5, .5}, center_{};
     double zoom_ = 1, goal_ = 1;
     uint32_t show_ = 0;
+    int text_ = 100;
     QPointF around_;
     om_point held_{};                                            // what stays under the pointer while zooming
     QVariantAnimation zooming_;
@@ -107,5 +111,5 @@ private:
     std::vector<Name> names_;
     QTimer nameTimer_;
     Flag naming_;
-    struct { om_point at; double zoom = -1; QSizeF size; qreal ratio = 0; uint32_t show = 0; } named_;
+    struct { om_point at; double zoom = -1; QSizeF size; qreal ratio = 0; uint32_t show = 0; int text = 0; } named_;
 };
