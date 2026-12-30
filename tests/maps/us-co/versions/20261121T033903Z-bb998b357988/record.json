@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "region_id": "us-co",
+  "attribution": "© OpenStreetMap contributors",
+  "license_url": "https://www.openstreetmap.org/copyright",
+  "metadata": {
+    "bounds": {
+      "west": -109.0631,
+      "south": 36.98943,
+      "east": -102.0355,
+      "north": 41.00388
+    }
+  }
+}

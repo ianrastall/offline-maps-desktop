@@ -1,0 +1,229 @@
+#include "smoke.hpp"
+#include <QDir>
+#include <QElapsedTimer>
+#include <QMouseEvent>
+#include <QScreen>
+#include <QThread>
+#include <QWheelEvent>
+#include <cstdio>
+#include <set>
+
+static void check(QApplication &app, MainWindow &window, MapModel &model, SearchModel &search, PlacesModel &places, bool opened, const QString &maps, const QString &pictures, const QString &view) {
+    bool ok = true;
+    auto *map = window.findChild<MapView *>();
+    auto expect = [&](bool good, const char *what) { if (!good) { ok = false; fprintf(stderr, "Not as expected: %s\n", what); } };
+    auto wait = [&](const char *what) {
+        QElapsedTimer t;
+        t.start();
+        do { app.processEvents(QEventLoop::AllEvents, 20); QThread::msleep(1); } while (!model.complete() && t.elapsed() < 30000);
+        expect(model.complete(), what);
+        printf("%s: %lld ms, %zu names\n", what, t.elapsed(), model.names().size());
+    };
+    auto save = [&](const QString &name) {
+        app.processEvents();
+        const QImage shot = window.grab().toImage();
+        if (!pictures.isEmpty()) shot.save(QDir(pictures).filePath(name + ".png"));
+        std::set<QRgb> colors;
+        for (int y = 0; y < shot.height(); y += 7) for (int x = 0; x < shot.width(); x += 7) colors.insert(shot.pixel(x, y));
+        expect(colors.size() > 6, "a picture with something on it");
+    };
+    auto named = [&](const QString &name) { for (const auto &n : model.names()) if (n.text == name) return true; return false; };
+    auto mouse = [&](QEvent::Type t, QPointF at, Qt::MouseButton button, Qt::MouseButtons held) {
+        QMouseEvent e(t, at, map->mapToGlobal(at), button, held, Qt::NoModifier);
+        app.sendEvent(map, &e);
+    };
+    auto press = [&](const QString &name) {
+        for (auto *b : window.findChildren<QPushButton *>()) if (b->isVisible() && b->text().remove('&') == name) {
+            if (window.childAt(b->mapTo(&window, b->rect().center())) != b) expect(false, "a button that is not covered");
+            b->click();
+            return;
+        }
+        expect(false, qPrintable("a button " + name));
+    };
+    auto *box = window.findChild<QLineEdit *>();
+    auto *found = window.findChild<QListWidget *>();
+    auto key = [&](QWidget *to, int code, const QString &text = {}) { QKeyEvent e(QEvent::KeyPress, code, Qt::NoModifier, text); app.sendEvent(to, &e); };
+    auto look = [&](const QString &text) {
+        box->clear();
+        for (QChar c : text) key(box, 0, c);
+        QElapsedTimer t;
+        t.start();
+        do { app.processEvents(QEventLoop::AllEvents, 20); QThread::msleep(1); } while (search.searching() && t.elapsed() < 30000);
+        app.processEvents();
+        printf("%s: %lld ms, %d found\n", qPrintable(text), t.elapsed(), found->count());
+    };
+    auto within = [&](QWidget *w) { return w->isVisible() && window.rect().contains(QRect(w->mapTo(&window, QPoint()), w->size())); };
+    if (const QStringList v = view.split(','); v.size() >= 3) {          // and a fourth word: "layers", "places", or what to search for; and a fifth: go to the first
+        model.show({v[0].toDouble(), v[1].toDouble()}, v[2].toDouble());
+        if (v.size() > 3 && v[3] == "layers") press("Layers");
+        else if (v.size() > 3 && v[3] == "places") { press("Saved Places"); printf("%d saved places\n", found->count()); }
+        else if (v.size() > 3) look(v[3]);
+        if (v.size() > 4) key(box, Qt::Key_Return);
+        wait("the view");
+        save("view");
+        app.exit(ok ? 0 : 1);
+        return;
+    }
+    expect(opened && model.regions() >= 1, "maps are open");
+    expect(window.palette().window().color().lightness() < 128, "a dark window");
+    expect(window.screen()->availableGeometry().contains(window.frameGeometry()), "the window clear of the taskbar");
+    wait("the world");
+    save("world");
+    expect(named("France") || named("Brazil") || named("Canada"), "names of countries");
+
+    const om_point town{1.5218, 42.5075};
+    model.show(town, 11);
+    wait("a country");
+    save("country");
+    expect(named("Andorra la Vella"), "the name of the capital");
+    model.show(town, 14);
+    wait("a town");
+    save("town");
+    const om_point world = om_from_degrees(town.x, town.y);
+    const QPointF at = model.toScreen(world), middle = QRectF(map->rect()).center();
+    expect((at - middle).manhattanLength() < 2, "the town in the middle");
+    mouse(QEvent::MouseButtonPress, middle, Qt::LeftButton, Qt::LeftButton);
+    mouse(QEvent::MouseMove, middle + QPointF(120, 60), Qt::NoButton, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, middle + QPointF(120, 60), Qt::LeftButton, Qt::NoButton);
+    expect((model.toScreen(world) - middle - QPointF(120, 60)).manhattanLength() < 2, "a drag moves the map");
+    wait("after a drag");
+    const QPointF held = model.toScreen(world);
+    QWheelEvent wheel(held, map->mapToGlobal(held), {}, {0, 240}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    app.sendEvent(map, &wheel);
+    wait("after the wheel");
+    expect(std::abs(model.zoom() - 15) < .01 && (model.toScreen(world) - held).manhattanLength() < 2, "the wheel zooms around the pointer");
+    save("streets");
+    press("+");
+    press("+");
+    wait("two steps closer");
+    expect(std::abs(model.zoom() - 17) < .01, "plus zooms in, and a second press is not lost");
+    save("houses");
+    press(QStringLiteral("−"));
+    wait("a step back");
+    expect(std::abs(model.zoom() - 16) < .01, "minus zooms out");
+    for (int i = 0; i < 40; ++i) model.pan({i % 2 ? 300.0 : -900.0, 10});
+    wait("far and fast");
+    press("World");
+    wait("the world again");
+    expect(model.zoom() < 2.2, "World shows the world");
+    model.show({-105.284, 40.013}, 14.6);
+    wait("the foot of the mountains");
+    auto symbols = [&](std::set<int> kinds) { int n = 0; for (const auto &l : model.names()) n += l.label.kind == OM_LABEL_SYMBOL && kinds.contains(int(l.label.symbol)); return n; };
+    auto *panel = window.findChild<LayersPanel *>();
+    expect(panel && !panel->isVisible(), "the panel of layers is closed");
+    press("Layers");
+    app.processEvents();
+    expect(panel->isVisible() && QRect({}, map->size()).contains(panel->geometry()), "Layers opens it, all of it within the window");
+    save("layers");
+    expect(symbols({OM_SYMBOL_WATER, OM_SYMBOL_TOILETS}) && symbols({OM_SYMBOL_FUEL}), "outdoor places and fuel");
+    expect(window.credits().contains("FEMA") && window.credits().contains("Mapterhorn"), "credits for what is laid on the map");
+    const auto boxes = panel->findChildren<QCheckBox *>();
+    expect(boxes.size() == 6, "a box for each layer");
+    for (auto *b : boxes) {
+        expect(b->isChecked(), "every layer is on at first");
+        const QPoint corner = b->mapTo(&window, QPoint(8, b->height() / 2));
+        expect(window.childAt(corner) == b, "a box that is not covered");
+        b->click();
+    }
+    wait("without layers");
+    expect(!symbols({0, 1, 2, 3, 4, 5}) && !window.credits().contains("FEMA") && !window.credits().contains("Mapterhorn") && model.layers() == 0, "switched off");
+    save("no layers");
+    for (auto *b : boxes) b->click();
+    wait("with layers again");
+    expect(symbols({OM_SYMBOL_FUEL}), "and on again");
+    QKeyEvent close(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    app.sendEvent(&window, &close);
+    expect(!panel->isVisible(), "Esc closes the panel");
+    model.show({179.9, 52}, 4);
+    wait("across the 180th meridian");
+    save("meridian");
+
+    // Search
+    model.show({1.6, 42.55}, 10);
+    look("andorra la v");
+    expect(found->count() >= 1 && found->item(0)->text() == "Andorra la Vella" && within(found), "a town is found by its beginning");
+    save("found");
+    key(box, Qt::Key_Return);
+    wait("the town that was found");
+    expect(std::abs(model.center().x - 1.5218) < .02 && std::abs(model.zoom() - 11) < .01 && !found->isVisible(), "Enter goes to the first");
+    expect(places.state() == PlacesModel::Looking && places.spot().title == "Andorra la Vella", "and shows its card");
+    save("card");
+    press(QStringLiteral("Save Place…"));
+    app.processEvents();
+    auto edits = window.findChildren<QLineEdit *>();
+    auto *name = edits.size() == 2 ? edits[1] : box;
+    expect(name != box && within(name) && name->text() == "Andorra la Vella", "a form with the name filled in");
+    name->setText("  Holiday \n 2027 ");
+    save("form");
+    press("Save");
+    expect(places.saved().size() == 1 && places.saved()[0].title == "Holiday 2027" && places.state() == PlacesModel::Looking, "it is saved");
+    save("saved");
+    press("Remove");
+    expect(places.saved().empty(), "and removed");
+    app.processEvents();
+    press("Undo");
+    expect(places.saved().size() == 1, "and back again");
+    key(map, Qt::Key_Escape);
+    expect(places.state() == PlacesModel::Nothing, "Esc closes the card");
+    const QPointF star = model.toScreen(om_from_degrees(places.saved()[0].at.x, places.saved()[0].at.y));
+    mouse(QEvent::MouseButtonPress, star, Qt::LeftButton, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, star, Qt::LeftButton, Qt::NoButton);
+    expect(places.savedOne(), "a click on the star opens it");
+    emit map->saving({1.53, 42.51});
+    app.processEvents();
+    expect(places.state() == PlacesModel::Editing && !places.savedOne(), "any spot can be saved");
+    press("Cancel");
+    expect(places.state() == PlacesModel::Nothing && places.saved().size() == 1, "or not");
+    press("Saved Places");
+    app.processEvents();
+    expect(found->count() == 1 && within(found), "the list of saved places");
+    save("places");
+    emit found->itemClicked(found->item(0));
+    expect(places.savedOne() && !found->isVisible(), "one of them is shown");
+    look("42.5, 1.5");
+    key(box, Qt::Key_Return);
+    expect(std::abs(model.center().x - 1.5) < 1e-3 && std::abs(model.center().y - 42.5) < 1e-3, "coordinates are gone to");
+    look("holiday");
+    expect(found->count() >= 1 && found->item(0)->text() == "Holiday 2027", "saved places are found by name");
+    look("qqqqxyzz");
+    expect(found->count() == 0 && search.note() == "Nothing found", "nothing, and it says so");
+    save("nothing");
+    look("1500 pearl st boulder");
+    expect(found->count() >= 1 && found->item(0)->text().contains("Pearl"), "an address");
+    key(box, Qt::Key_Escape);
+    expect(box->text().isEmpty() && !found->isVisible(), "Esc empties the box");
+    while (window.findChild<SearchPanel *>()->back()) {}
+
+    const QRect before = window.geometry();
+    QKeyEvent full(QEvent::KeyPress, Qt::Key_F11, Qt::NoModifier);
+    app.sendEvent(&window, &full);
+    app.processEvents();
+    expect(window.isFullScreen(), "F11 fills the screen");
+    QKeyEvent leave(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    app.sendEvent(&window, &leave);
+    app.processEvents();
+    const QRect after = window.geometry();
+    expect(!window.isFullScreen() && after == before, "Esc leaves it");
+    if (after != before) fprintf(stderr, "  %d %d %d %d, not %d %d %d %d\n", after.x(), after.y(), after.width(), after.height(), before.x(), before.y(), before.width(), before.height());
+
+    window.openMaps(QDir(maps).filePath("nothing here"));
+    QElapsedTimer t;
+    t.start();
+    while (model.regions() && t.elapsed() < 5000) app.processEvents(QEventLoop::AllEvents, 20);
+    wait("no maps");
+    bool offered = false;
+    for (auto *b : window.findChildren<QPushButton *>()) offered |= b->isVisible() && b->text().contains("Choose Map Folder");
+    look("andorra");
+    expect(search.note() == "There are no maps to search", "searching without maps says why");
+    key(box, Qt::Key_Escape);
+    expect(offered, "without maps, a button to choose the folder");
+    save("empty");
+    window.close();
+    app.exit(ok ? 0 : 1);
+}
+
+void checkWindow(QApplication &app, MainWindow &window, MapModel &model, SearchModel &search, PlacesModel &places, const QString &maps, const QString &pictures, const QString &view) {
+    QObject::connect(&model, &MapModel::opened, &window, [&app, &window, &model, &search, &places, maps, pictures, view](bool ok) {
+        QTimer::singleShot(0, &window, [&app, &window, &model, &search, &places, maps, pictures, view, ok] { check(app, window, model, search, places, ok, maps, pictures, view); });
+    }, Qt::SingleShotConnection);
+}

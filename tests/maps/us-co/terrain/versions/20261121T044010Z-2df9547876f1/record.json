@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "region_id": "us-co",
+  "attribution": "Terrain: Mapterhorn (mapterhorn.com/attribution), from U.S. Geological Survey (Public Domain (U.S. Government Work)); DLR e.V. 2010-2014, Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA. All rights reserved. Accessed via OpenTopography and AWS Open Data. (COPERNICUS full, free and open license)",
+  "bounds": {
+    "west": -109.0631,
+    "south": 36.98943,
+    "east": -102.0355,
+    "north": 41.00388
+  }
+}

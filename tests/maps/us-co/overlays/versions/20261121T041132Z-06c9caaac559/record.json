@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "region_id": "us-co",
+  "attribution": "Flood zones: FEMA National Flood Hazard Layer. Public lands: USGS PAD-US. Both public domain.",
+  "bounds": {
+    "west": -109.0631,
+    "south": 36.98943,
+    "east": -102.0355,
+    "north": 41.00388
+  }
+}

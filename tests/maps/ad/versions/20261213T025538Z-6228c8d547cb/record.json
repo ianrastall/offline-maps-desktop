@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "region_id": "ad",
+  "attribution": "© OpenStreetMap contributors",
+  "license_url": "https://www.openstreetmap.org/copyright",
+  "metadata": {
+    "bounds": {
+      "west": 1.412368,
+      "south": 42.4276,
+      "east": 1.787481,
+      "north": 42.65717
+    }
+  }
+}

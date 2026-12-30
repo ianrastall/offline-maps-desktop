@@ -1,0 +1,39 @@
+# Offline Maps C17
+
+A map of the world that needs no internet, down to the street and the house number. A native preview of Offline Maps on the [Oberon](../README.md) stack: C17 core, C++23 view model, Qt 6 window. No browser engine inside.
+
+![Chicago](docs/preview.png)
+
+![Boulder, Colorado, with all layers](docs/layers.png)
+
+![A search for Main Street in Louisville](docs/search.png)
+
+It shows the regions that Offline Maps has installed, and a map of the world where there are none. Terrain shading, contour lines, public lands, flood zones, campgrounds, shelters, drinking water, toilets, fuel and charging are drawn where they are installed. You can search all of it for towns, streets, addresses and places, and save places of your own. The maps themselves are only read. Downloads are still to come: see [the plan](docs/migration.md).
+
+## Using it
+
+Drag to move, scroll or double-click to zoom. **World** shows everything. **Layers** says what the colours and symbols mean and switches each layer on or off. Right-click saves a place or copies its coordinates.
+
+**Search** at the top left takes a town, a street, an address, a kind of place such as "gas station", or coordinates; add a town to a street to find it there. Enter goes to the first result, and **Save Place…** keeps it. **Saved Places** lists what you have saved, also as stars on the map. Places saved in Offline Maps are taken over; its own file is not changed.
+
+When the program first runs, it lists all cities, towns and villages in the background. For all regions of the world that takes several minutes and 95 MB. Until then, places far away take longer to find.
+
+ Ctrl+F goes to the search box. F11 fills the screen, Esc leaves it. The arrow keys, + and − and Home work too.
+
+## Building
+
+With MSVC, the Windows SDK, Qt 6.12, CMake and Ninja set up:
+
+```powershell
+cmake --preset windows-msvc-release
+cmake --build --preset windows-msvc-release
+ctest --preset windows-msvc-release
+```
+
+In the Oberon workspace: `pwsh -NoProfile -File D:\oberon\build.ps1 offline-maps Release`. Then `tools\preview.ps1` puts a copy that runs by itself into `build\preview`.
+
+`installer\build.ps1` builds, tests and makes `OfflineMapsC17Setup.exe` with Inno Setup 6. It installs for the current user only, beside Offline Maps and without changing it. `installer\test.ps1` tries installing, updating and removing in a scratch folder. Removing the program keeps settings and saved places.
+
+## Licence
+
+The program is in the public domain ([Unlicense](LICENSE)). Maps, style and Qt have terms of their own: [NOTICE.md](NOTICE.md).

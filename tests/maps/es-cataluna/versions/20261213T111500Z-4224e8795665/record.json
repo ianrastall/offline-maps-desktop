@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "region_id": "es-cataluna",
+  "attribution": "© OpenStreetMap contributors",
+  "license_url": "https://www.openstreetmap.org/copyright",
+  "metadata": {
+    "bounds": {
+      "west": 0.156383,
+      "south": 40.21245,
+      "east": 4.174794,
+      "north": 42.8632
+    }
+  }
+}

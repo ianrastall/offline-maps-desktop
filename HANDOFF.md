@@ -1,0 +1,43 @@
+# Handoff
+
+**State** 30 December 2026: version 0.3.0, steps 1 to 4 of [the plan](docs/migration.md) but for a setting for the text size. Committed locally and installed on this computer beside the original; not published. Release and Debug 6/6.
+
+## How it fits together
+
+- `core/` (C17, no GUI): `map.c` finds the regions and keeps up to 256 MB of tiles that were read. `tile.c` reads a vector tile. `draw.c` draws one square by the rules in `style.inc`, all regions of a rule in one go, so that nothing counts twice where regions overlap. `raster.c` is the exact-coverage rasteriser, with SSE2 and a plain C version that must give the same pixels. `labels.c` decides which names a view shows; the shell only measures and paints them.
+- What is laid on the map: `webp.c` reads the pictures of heights (lossless WebP only), `terrain.c` makes shading and contour lines from them, and flood zones and lands are vector tiles like the map. Places come from `extras.sqlite`. `om_square.show` and `om_view.show` say which layers are wanted. `credits.c` says whom to name for what is in view; its table is made by `tools/credits.py`.
+- `viewmodels/map_model.*` (Qt Core only): the view, drawing in the background, up to 320 MB of finished squares. While something new is drawn, the old squares stay, stretched.
+- `app/`: lettering, mouse and keyboard, the window. It opens inside the free part of the screen, wherever the taskbar is.
+- `app/layers_panel.*`: a box for each layer, its colours and symbols, and "none here" or "zoom in" when nothing of it can be seen.
+- `core/search.c` finds: towns in lists of our own (`%LOCALAPPDATA%\Offline Maps C17\places`, one file per region and version, made by `om_finder_learn` and mapped into memory), everything else in `search.sqlite` and `extras.sqlite`, the nearest regions first and those with a town named in the query before others. It stops when no farther region can have anything better. `words.c` compares names; its tables and the names of regions come from `tools/words.py`.
+- `viewmodels/search_model.*` runs one search at a time and shows the best so far. `viewmodels/places_model.*` holds the one spot that is looked at and what is saved; `app/search_panel.*` shows both.
+- `services/saved_places.*`: `%LOCALAPPDATA%\Offline Maps C17\saved-places.json`, in the format of the original with `taken` added: up to which id the file of the original has been taken over.
+- `installer/`: `build.ps1` builds, tests and makes `OfflineMapsC17Setup.exe`; `test.ps1` tries installing, updating and removing with an identity of its own in a scratch folder. The `AppId` in `OfflineMaps.iss` never changes.
+- `services/original.*` reads the folder, the last view, miles or kilometres and which layers were on from the settings of the installed Offline Maps. Own settings: `%LOCALAPPDATA%\Offline Maps C17\settings.ini`.
+
+## To know
+
+- The maps of neighbours overlap by up to 160 km with the same contents, so nothing says for certain in which region a town lies. Search names a region only if all that have the town agree; of two in one country it names the country.
+- `near` is a macro of `windows.h`; hence `om_hit.within`.
+- Letters are compared with the ICU of Windows (`icu.dll`, from Windows 10 1903).
+- Map packages are opened with `immutable=1` through the SQLite in Windows (`winsqlite3`): no locks, no writing. Keep it so.
+- Visual C++ 14.52 at `/O2` takes the wrong branch for `if (kind < 2) … else if (kind == 3) …` on two bits just read. In `webp.c` that is a `switch`, which it gets right: leave it so. GCC and Clang, also with the undefined-behaviour checks, were right with both.
+- In the table of `labels.c`, `least` is an area for water but a zoom for symbols.
+- `core/style.inc` is generated: change `tools/style.py` or `tools/style/offline-maps-dark.json`.
+- The overview file drops short pieces of borders and has no country names at zoom 0 and 1. `om_find(…, fine)` and `om_place_labels` take them from deeper levels.
+- Pictures without a window: `offline-maps-cli … picture`, or `OfflineMapsC17 --smoke-test <maps> <folder for pictures> <lon,lat,zoom>[,layers|places|words to find[,go]]` with `QT_QPA_PLATFORM=offscreen`. Off screen, Qt only knows the fonts in `QT_QPA_FONTDIR`: boxes there do not mean boxes in the real window.
+- `tests/maps` is cut from installed regions by `tools/small_maps.py`.
+
+## Measured
+
+16 threads, 2560 × 1640 pixels at 200 %, maps on `G:`. From nothing: Mexico City 0.6 s, Chicago 0.8 s, Delhi 0.4 s, and south-west Germany at zoom 6.4 1.6 s at half that size, since many large tiles meet there. These were single runs, some with others beside them.
+
+Searching 536 regions on `G:`, a USB hard disk: towns anywhere after 0.2 s; what is near mostly within a second. To be sure that nothing better is farther away took 0.2 s to 5 s for common words, and up to 30 s where few fit, since then every region is asked. Making all lists took 5 min 40 s at normal priority; the window does it at low priority, which was not timed.
+
+With all layers, a view of 1650 × 1200 pixels around Amsterdam took 0.2 s with the files in the cache of Windows, 0.1 s without layers. Read from `G:` for the first time it was 1.5 s. A tile of heights takes 1.9 ms.
+
+293 tiles of heights from nine regions, and 39 made-up pictures, read exactly as Pillow reads them. Release and Debug drew eight views of the real maps alike.
+
+## Not checked
+
+The window has only run off screen so far. The real one, with mouse, screen and Windows fonts, still has to be tried.

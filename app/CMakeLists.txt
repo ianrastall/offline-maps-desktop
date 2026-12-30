@@ -1,0 +1,37 @@
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Widgets)
+set(CMAKE_AUTOMOC ON)
+add_library(offline_maps_vm STATIC ../viewmodels/map_model.cpp ../viewmodels/map_model.hpp ../viewmodels/places_model.cpp ../viewmodels/places_model.hpp
+    ../viewmodels/search_model.cpp ../viewmodels/search_model.hpp ../services/saved_places.cpp ../services/saved_places.hpp
+    ../services/original.cpp ../services/original.hpp ../services/settings.cpp ../services/settings.hpp)
+target_include_directories(offline_maps_vm PUBLIC ../viewmodels ../services)
+target_link_libraries(offline_maps_vm PUBLIC Qt6::Core offline_maps_core)
+configure_file(icon.rc.in "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" @ONLY)
+qt_add_executable(OfflineMapsC17 WIN32 "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" layers_panel.cpp layers_panel.hpp main.cpp main_window.cpp main_window.hpp map_lettering.cpp map_lettering.hpp
+    map_view.cpp map_view.hpp marks.hpp placement.hpp search_panel.cpp search_panel.hpp smoke.cpp smoke.hpp theme.hpp)
+target_link_libraries(OfflineMapsC17 PRIVATE offline_maps_vm Qt6::Widgets shell32)
+if(MSVC)
+    foreach(t offline_maps_vm OfflineMapsC17)
+        target_compile_options(${t} PRIVATE /utf-8 /W4 /permissive- /Zc:__cplusplus)
+    endforeach()
+endif()
+if(BUILD_TESTING)
+    # Off screen, Qt takes its fonts from a folder. The usual one of Windows makes sizes and pictures real.
+    foreach(f segoeui segoeuib seguisym)
+        file(COPY "$ENV{SystemRoot}/Fonts/${f}.ttf" DESTINATION "${CMAKE_BINARY_DIR}/fonts")
+    endforeach()
+    add_executable(settings_test ../tests/settings.cpp)
+    target_link_libraries(settings_test PRIVATE offline_maps_vm)
+    if(MSVC)
+        target_compile_options(settings_test PRIVATE /utf-8 /W4 /permissive- /Zc:__cplusplus)
+    endif()
+    add_test(NAME services.settings COMMAND settings_test)
+    foreach(t screen screen-150 screen-small)
+        add_test(NAME app.${t} COMMAND OfflineMapsC17 --smoke-test "${CMAKE_SOURCE_DIR}/tests/maps" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests")
+    endforeach()
+    set_tests_properties(services.settings app.screen app.screen-150 app.screen-small PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_FONTDIR=${CMAKE_BINARY_DIR}/fonts;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    foreach(t screen screen-150 screen-small)
+        set_property(TEST app.${t} APPEND PROPERTY ENVIRONMENT_MODIFICATION "QT_QPA_PLATFORM=set:offscreen:configfile=${t}.json")
+    endforeach()
+endif()
