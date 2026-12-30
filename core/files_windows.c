@@ -138,6 +138,13 @@ const unsigned char *om_map_file(const char *file, size_t *size) {
     return data;
 }
 void om_unmap_file(const unsigned char *data) { if (data) UnmapViewOfFile(data); }
+/* Virus scanners and the like open new files for a moment. Whether it is worth trying again, after waiting a little: for half a second in all */
+static bool try_again(int32_t tries) {
+    const DWORD why = GetLastError();
+    if (tries >= 10 || (why != ERROR_SHARING_VIOLATION && why != ERROR_ACCESS_DENIED)) return false;
+    Sleep(50);
+    return true;
+}
 bool om_write_file(const char *file, const void *data, size_t size) {
     wchar_t *wide = widen(file), *part = wide ? malloc((wcslen(wide) + 8) * sizeof *part) : NULL;
     bool ok = false;
@@ -149,7 +156,7 @@ bool om_write_file(const char *file, const void *data, size_t size) {
             DWORD done = 0;
             ok = WriteFile(h, data, (DWORD)size, &done, NULL) && done == size && FlushFileBuffers(h);
             CloseHandle(h);
-            ok = ok && MoveFileExW(part, wide, MOVEFILE_REPLACE_EXISTING);
+            if (ok) for (int32_t i = 0; !(ok = MoveFileExW(part, wide, MOVEFILE_REPLACE_EXISTING)) && try_again(i); ++i) {}
             if (!ok) DeleteFileW(part);
         }
     }
@@ -159,13 +166,14 @@ bool om_write_file(const char *file, const void *data, size_t size) {
 }
 void om_remove_file(const char *file) {
     wchar_t *wide = widen(file);
-    if (wide) DeleteFileW(wide);
+    if (wide) for (int32_t i = 0; !DeleteFileW(wide) && try_again(i); ++i) {}
     free(wide);
 }
 bool om_move_file(const char *from, const char *to) {
     wchar_t *a = widen(from), *b = widen(to);
     if (b) for (wchar_t *c = b + 3; *b && *(c - 1) && *c; ++c) if (*c == L'/' || *c == L'\\') { const wchar_t was = *c; *c = 0; CreateDirectoryW(b, NULL); *c = was; }
-    const bool ok = a && b && MoveFileExW(a, b, MOVEFILE_WRITE_THROUGH);
+    bool ok = false;
+    if (a && b) for (int32_t i = 0; !(ok = MoveFileExW(a, b, MOVEFILE_WRITE_THROUGH)) && try_again(i); ++i) {}
     free(a);
     free(b);
     return ok;

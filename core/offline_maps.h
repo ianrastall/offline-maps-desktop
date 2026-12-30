@@ -1,5 +1,5 @@
 /* Maps from vector tiles on disk: reading, drawing and placing names. No GUI, no network. The map files are never written to,
-   except that om_install_map puts a new map in the place of an old one.
+   except that the om_install_ functions put a new one in the place of an old one.
    Positions are in the Mercator square: x from 0 (180 W) to 1 (180 E), y from 0 (85 N) to 1 (85 S). Text is UTF-8. */
 #ifndef OFFLINE_MAPS_H
 #define OFFLINE_MAPS_H
@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-typedef enum om_status { OM_OK, OM_ERR_ARGUMENT, OM_ERR_MEMORY, OM_ERR_IO, OM_ERR_FORMAT, OM_STOPPED, OM_ERR_BUSY } om_status;
+typedef enum om_status { OM_OK, OM_ERR_ARGUMENT, OM_ERR_MEMORY, OM_ERR_IO, OM_ERR_FORMAT, OM_STOPPED, OM_ERR_BUSY, OM_ERR_SPACE } om_status;
 typedef struct om_point { double x, y; } om_point;
 typedef struct om_map om_map;
 
@@ -100,26 +100,45 @@ typedef void (*om_hits)(void *with, const om_hit *hits, int32_t count, bool done
 om_status   om_search(om_finder *finder, const char *query, om_point near_degrees, bool wide, int32_t limit, om_hits tell, void *tell_with, om_stop stop, void *stop_with);
 
 /* ---- Looking after the maps ----
-   The maps that can be had. `bytes`: about how large; the corners in degrees, generously; the strings last forever. */
-typedef struct om_offer { const char *id, *name, *country, *continent, *url; int64_t bytes; double west, south, east, north; } om_offer;
+   What can be had for a region: its map, and three things to go with it. OM_KIND_PLACES: addresses, fuel and outdoor places;
+   OM_KIND_LANDS: flood zones and public lands. */
+typedef enum om_kind { OM_KIND_MAP, OM_KIND_PLACES, OM_KIND_TERRAIN, OM_KIND_LANDS, OM_KINDS } om_kind;
+/* `url`: of the map. `bytes`: about how large each kind is; 0: there is none. The corners in degrees, generously; the strings last forever. */
+typedef struct om_offer { const char *id, *name, *country, *continent, *url; int64_t bytes[OM_KINDS]; double west, south, east, north; } om_offer;
 int32_t     om_offer_count(void);
 om_offer    om_offer_at(int32_t i);                       /* sorted by id */
+bool        om_offer_fits(int32_t i, const double degrees[4]);       /* whether what goes from west, south to east, north is that of this region */
 
-/* Who downloads or installs a map of `folder` holds its lock meanwhile; Offline Maps does the same. OM_ERR_BUSY: somebody else does. */
+/* Who downloads or installs something of `folder` holds its lock meanwhile; Offline Maps does the same. OM_ERR_BUSY: somebody else does. */
 typedef struct om_lock om_lock;
-om_status   om_lock_region(const char *folder, const char *id, om_lock **lock);
+om_status   om_lock_region(const char *folder, const char *id, om_kind kind, om_lock **lock);
 void        om_unlock_region(om_lock *lock);
+/* <folder>/<id>, or for the other kinds <folder>/<id>/extras, terrain or overlays. A finished download is in its staging/package.part. */
+void        om_kind_folder(const char *folder, const char *id, om_kind kind, char *out, size_t size);
 
-/* Takes the finished download <folder>/<id>/staging/package.part: checks that it is the map of this region and undamaged, makes the
-   index for searching, and only then puts it in the place of the map before. That one stays on disk until om_tidy_region.
-   `scratch`: a folder on a quick disk where the index is made, or NULL. OM_ERR_FORMAT: not a usable map, and it was removed.
-   Whatever goes wrong, the map before is still there and in use. */
-typedef enum om_step { OM_STEP_CHECK, OM_STEP_INDEX } om_step;
+/* These take the finished download, check that it is undamaged and of this region, and only then put it in the place of the one before.
+   That one stays on disk until om_tidy_region. OM_ERR_FORMAT: not usable, and it was removed.
+   Whatever goes wrong, the one before is still there and in use. */
+typedef enum om_step { OM_STEP_CHECK, OM_STEP_INDEX, OM_STEP_LOAD } om_step;
 typedef void (*om_progress)(void *with, om_step step, uint64_t done, uint64_t all);
 typedef struct om_origin { const char *url, *etag, *last_modified, *downloaded_at; } om_origin;       /* as the server says it, or NULL; the time as 2026-12-31T23:59:59Z */
+/* A map also gets its index for searching. `scratch`: a folder on a quick disk where that is made, or NULL. */
 om_status   om_install_map(const char *folder, const char *id, const om_origin *from, const char *scratch, om_progress tell, void *with, om_stop stop, void *stop_with);
-/* Removes the maps before the present one. Returns how many are still there because a program has them open. */
-int32_t     om_tidy_region(const char *folder, const char *id);
+om_status   om_install_lands(const char *folder, const char *id, const om_origin *from, om_progress tell, void *with, om_stop stop, void *stop_with);
+/* The file must have this checksum. `record`: what is written beside it, made from the one inside the file (see om_places_record). */
+om_status   om_install_places(const char *folder, const char *id, const char *sha256, const char *record, om_progress tell, void *with, om_stop stop, void *stop_with);
+bool        om_places_record(const char *file, char *out, size_t size);         /* JSON. false: not such a file, or one of another format */
+
+/* Heights are cut out of one archive of the whole world (PMTiles), for what `area` touches (west, south, east, north).
+   `fetch` gets a part of it: anything but OM_OK ends the work and is returned. What came is kept, and used the next time if the archive
+   is still the same. OM_ERR_SPACE: `needed` says how much would have to be free, `spare` included. */
+typedef om_status (*om_fetch)(void *with, uint64_t from, uint32_t length, unsigned char *to);
+typedef struct om_archive { om_origin from; uint64_t length; om_fetch fetch; void *with; } om_archive;
+om_status   om_install_terrain(const char *folder, const char *id, const om_archive *archive, const double area[4], uint64_t spare, uint64_t *needed,
+                               om_progress tell, void *with, om_stop stop, void *stop_with);
+bool        om_same_ground(const double a[4], const double b[4]);               /* whether both need the same heights */
+/* Removes what was there before the present one. Returns how many are still there because a program has them open. */
+int32_t     om_tidy_region(const char *folder, const char *id, om_kind kind);
 
 /* Makes the index for searching a map, `out`. `sha256` of the map is noted in it. */
 enum { OM_INDEX_SCHEMA = 4 };

@@ -2,6 +2,7 @@
      <region>/active.json                     which version is in use; replaced in one go
      <region>/versions/<version>/             package.mbtiles, search.sqlite and record.json
      <region>/staging/                        package.part and download.json of an unfinished download, and the lock
+     <region>/extras, terrain, overlays/      the same again, with extras.sqlite, terrain.mbtiles or overlays.mbtiles
    A version is complete before active.json names it. So whenever the power fails, the old map is in use or the new one. */
 #include "internal.h"
 #include <math.h>
@@ -15,19 +16,21 @@
 
 enum { PATH_ROOM = 1024, MOST_ZOOM = 22 };
 struct om_lock { HANDLE file; };
+static const struct { const char *folder, *file; } kinds[OM_KINDS] = {{"", "package.mbtiles"}, {"/extras", "extras.sqlite"}, {"/terrain", "terrain.mbtiles"}, {"/overlays", "overlays.mbtiles"}};
+void om_kind_folder(const char *folder, const char *id, om_kind kind, char *out, size_t size) { snprintf(out, size, "%s/%s%s", folder, id, kinds[kind].folder); }
 
 static bool known(const char *folder, const char *id) { return folder && *folder && strlen(folder) < 600 && id && om_offer_find(id) >= 0; }
 static wchar_t *wide_path(const char *path, wchar_t out[PATH_ROOM]) { return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, out, PATH_ROOM) ? out : NULL; }
 
-om_status om_lock_region(const char *folder, const char *id, om_lock **lock) {
+om_status om_lock_region(const char *folder, const char *id, om_kind kind, om_lock **lock) {
     if (!lock) return OM_ERR_ARGUMENT;
     *lock = NULL;
-    if (!known(folder, id)) return OM_ERR_ARGUMENT;
+    if (!known(folder, id) || (unsigned)kind >= OM_KINDS) return OM_ERR_ARGUMENT;
     char path[PATH_ROOM];
     wchar_t wide[PATH_ROOM];
     om_lock *l = malloc(sizeof *l);
     if (!l) return OM_ERR_MEMORY;
-    snprintf(path, sizeof path, "%s/%s/staging/lock", folder, id);
+    snprintf(path, sizeof path, "%s/%s%s/staging/lock", folder, id, kinds[kind].folder);
     if (!wide_path(path, wide)) { free(l); return OM_ERR_ARGUMENT; }
     for (wchar_t *c = wide + 3; *c; ++c) if (*c == L'/' || *c == L'\\') { const wchar_t was = *c; *c = 0; CreateDirectoryW(wide, NULL); *c = was; }
     l->file = CreateFileW(wide, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -103,11 +106,13 @@ static void put_number(text *t, double v) {
     for (int32_t digits = 1; digits <= 17; ++digits) { snprintf(s, sizeof s, "%.*g", digits, v); if (strtod(s, NULL) == v) break; }
     put(t, "%s%s", s, strpbrk(s, ".e") ? "" : ".0");
 }
-/* The names of the layers, from {"vector_layers": [{"id": "streets", "fields": {...}}, ...]}. Returns whether one is of Shortbread. */
-static bool put_layers(text *t, const char *json) {
-    static const char *const ours[] = {"streets", "street_labels", "place_labels", "water_polygons", "land", "boundaries", "ocean"};
+/* The names of the layers, from {"vector_layers": [{"id": "streets", "fields": {...}}, ...]}. Returns which of the layers it knows are there. */
+enum { OF_MAP = 127, OF_LANDS = 7 << 7 };
+static uint32_t put_layers(text *t, const char *json) {
+    static const char *const ours[] = {"streets", "street_labels", "place_labels", "water_polygons", "land", "boundaries", "ocean", "flood_zones", "public_lands", "public_land_labels"};
     const char *p = json ? strstr(json, "\"vector_layers\"") : NULL;
-    bool any = false, first = true;
+    bool first = true;
+    uint32_t any = 0;
     if (p) p = strchr(p, '[');
     for (int32_t depth = 0; p && *p; ++p) {
         if (*p == '[' || *p == '{') ++depth;
@@ -125,7 +130,7 @@ static bool put_layers(text *t, const char *json) {
             char id[100];
             memcpy(id, v, n);
             id[n] = 0;
-            for (int32_t i = 0; i < 7; ++i) any |= !strcmp(id, ours[i]);
+            for (int32_t i = 0; i < 10; ++i) if (!strcmp(id, ours[i])) any |= 1u << i;
             if (!first) put(t, ", ");
             first = false;
             put_string(t, id);
@@ -150,7 +155,7 @@ static char *value(sqlite3 *db, const char *name) {
 static int32_t zoom_of(const char *s) { char *end = NULL; const long v = s && *s >= '0' && *s <= '9' ? strtol(s, &end, 10) : -1; return v >= 0 && v <= MOST_ZOOM && end && !*end ? (int32_t)v : -1; }
 
 /* Looks through all of the file, and writes what the record says of it. */
-static om_status examine(const char *file, int32_t offer, text *t, om_stop stop, void *stop_with) {
+static om_status examine(const char *file, int32_t offer, bool lands, text *t, double at[4], om_stop stop, void *stop_with) {
     asked a = {stop, stop_with};
     sqlite3 *db = om_database(file);
     sqlite3_stmt *q = NULL;
@@ -161,11 +166,10 @@ static om_status examine(const char *file, int32_t offer, text *t, om_stop stop,
     char *said[5];
     for (int32_t i = 0; i < 5; ++i) said[i] = value(db, names[i]);
     const int32_t low = zoom_of(least), high = zoom_of(most);
-    double at[4] = {0};
     char rest;
     bool ok = format && !strcmp(format, "pbf") && low >= 0 && high >= low && said[0] && bounds && sscanf(bounds, "%lf , %lf , %lf , %lf %c", at, at + 1, at + 2, at + 3, &rest) == 4;
     for (int32_t i = 0; i < 4; ++i) ok = ok && isfinite(at[i]);
-    ok = ok && at[0] < at[2] && at[1] < at[3] && om_offer_fits(offer, at);
+    ok = ok && (lands ? om_offer_holds(offer, at) : om_offer_fits(offer, at));
     if (ok) {
         put(t, "  \"metadata\": {\n    \"name\": "); put_string(t, said[0]);
         put(t, ",\n    \"version\": "); put_string(t, said[1]);
@@ -177,7 +181,8 @@ static om_status examine(const char *file, int32_t offer, text *t, om_stop stop,
         put(t, ",\n    \"license\": "); put_string(t, said[3]);
         put(t, ",\n    \"attribution\": "); put_string(t, said[4]);
         put(t, ",\n    \"vector_layers\": [");
-        ok = put_layers(t, json);
+        const uint32_t layers = put_layers(t, json);
+        ok = lands ? (layers & OF_LANDS) == OF_LANDS : (layers & OF_MAP) != 0;
         put(t, "]\n  },\n");
     }
     ok = ok && sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &q, NULL) == SQLITE_OK && sqlite3_step(q) == SQLITE_ROW && !strcmp((const char *)sqlite3_column_text(q, 0), "ok");
@@ -208,20 +213,51 @@ static om_status examine(const char *file, int32_t offer, text *t, om_stop stop,
 }
 
 /* ---- Into its place ---- */
-static void clear(const char *folder, const char *id) {
-    static const char *const names[] = {"package.part", "download.json", "search.sqlite"};
+static void clear(const char *base) {
+    static const char *const names[] = {"package.part", "download.json", "search.sqlite", "terrain.part.mbtiles", "staging.json"};
     char path[PATH_ROOM];
-    for (int32_t i = 0; i < 3; ++i) { snprintf(path, sizeof path, "%s/%s/staging/%s", folder, id, names[i]); om_remove_file(path); }
+    for (int32_t i = 0; i < 5; ++i) { snprintf(path, sizeof path, "%s/staging/%s", base, names[i]); om_remove_file(path); }
+}
+/* The end of all work: `part`, and `beside` for a map, become the version in use. `mark`: 12 digits or more. */
+static om_status place(const char *base, om_kind kind, const char *part, const char *beside, const char *now, const char *mark, const text *record) {
+    char version[40], to[PATH_ROOM], active[100];
+    size_t n = 0;
+    if (record->failed) return OM_ERR_MEMORY;
+    for (const char *c = now; *c; ++c) if (*c != '-' && *c != ':') version[n++] = *c;
+    snprintf(version + n, sizeof version - n, "-%.12s", mark);
+    snprintf(to, sizeof to, "%s/versions/%s/record.json", base, version);
+    if (!om_write_file(to, record->s, record->n)) return OM_ERR_IO;
+    snprintf(to, sizeof to, "%s/versions/%s/search.sqlite", base, version);
+    if (beside && !om_move_file(beside, to)) return OM_ERR_IO;
+    snprintf(to, sizeof to, "%s/versions/%s/%s", base, version, kinds[kind].file);
+    if (!om_move_file(part, to)) return OM_ERR_IO;
+    const int k = snprintf(active, sizeof active, "{\"schema\":1,\"version\":\"%s\"}", version);
+    snprintf(to, sizeof to, "%s/active.json", base);
+    return om_write_file(to, active, (size_t)k) ? OM_OK : OM_ERR_IO;
+}
+static void put_source(text *t, const char *id, const om_origin *from) {
+    put(t, "{\n  \"schema\": 1,\n  \"region_id\": \"%s\",\n  \"source\": {\n    \"url\": ", id); put_string(t, from->url);
+    put(t, ",\n    \"etag\": "); put_string(t, from->etag);
+    put(t, ",\n    \"last_modified\": "); put_string(t, from->last_modified);
+    put(t, "\n  },\n");
+}
+static void put_bounds(text *t, const double at[4], const char *before) {
+    static const char *const names[] = {"west", "south", "east", "north"};
+    put(t, "%s\"bounds\": {", before);
+    for (int32_t i = 0; i < 4; ++i) { put(t, "%s\n%s  \"%s\": ", i ? "," : "", before, names[i]); put_number(t, at[i]); }
+    put(t, "\n%s},\n", before);
 }
 om_status om_install_map(const char *folder, const char *id, const om_origin *from, const char *scratch, om_progress tell, void *with, om_stop stop, void *stop_with) {
     if (!known(folder, id) || !from || !from->url) return OM_ERR_ARGUMENT;
-    char part[PATH_ROOM], index[PATH_ROOM], quick[PATH_ROOM], to[PATH_ROOM], hex[65] = "", now[24], version[40];
+    char base[PATH_ROOM - 100], part[PATH_ROOM], index[PATH_ROOM], quick[PATH_ROOM], hex[65] = "", now[24];
     uint64_t size;
+    double at[4] = {0};
     text what = {0}, record = {0};
-    snprintf(part, sizeof part, "%s/%s/staging/package.part", folder, id);
-    snprintf(index, sizeof index, "%s/%s/staging/search.sqlite", folder, id);
+    om_kind_folder(folder, id, OM_KIND_MAP, base, sizeof base);
+    snprintf(part, sizeof part, "%s/staging/package.part", base);
+    snprintf(index, sizeof index, "%s/staging/search.sqlite", base);
     om_status s = fingerprint(part, hex, &size, tell, with, stop, stop_with);
-    if (s == OM_OK) s = examine(part, om_offer_find(id), &what, stop, stop_with);
+    if (s == OM_OK) s = examine(part, om_offer_find(id), false, &what, at, stop, stop_with);
     if (s == OM_OK) {
         /* The database is written all over while it is made, which takes an hour on a USB disk and a minute on another. */
         const bool aside = scratch && *scratch && strlen(scratch) < 600;
@@ -233,36 +269,373 @@ om_status om_install_map(const char *folder, const char *id, const om_origin *fr
         }
         if (aside) om_remove_file(quick);
     }
-    if (s == OM_OK) {
-        om_now(now);
-        size_t n = 0;
-        for (const char *c = now; *c; ++c) if (*c != '-' && *c != ':') version[n++] = *c;
-        snprintf(version + n, sizeof version - n, "-%.12s", hex);
-        put(&record, "{\n  \"schema\": 1,\n  \"region_id\": \"%s\",\n  \"source\": {\n    \"url\": ", id); put_string(&record, from->url);
-        put(&record, ",\n    \"etag\": "); put_string(&record, from->etag);
-        put(&record, ",\n    \"last_modified\": "); put_string(&record, from->last_modified);
-        put(&record, "\n  },\n  \"downloaded_at\": "); put_string(&record, from->downloaded_at ? from->downloaded_at : now);
-        put(&record, ",\n  \"verified_at\": \"%s\",\n  \"byte_length\": %llu,\n  \"sha256\": \"%s\",\n", now, size, hex);
-        put(&record, "  \"attribution\": \"\xc2\xa9 OpenStreetMap contributors\",\n  \"license_url\": \"https://www.openstreetmap.org/copyright\",\n%s", what.s);
-        if (record.failed) s = OM_ERR_MEMORY;
-    }
     if (s == OM_OK && stop && stop(stop_with)) s = OM_STOPPED;
     if (s == OM_OK) {
-        s = OM_ERR_IO;
-        snprintf(to, sizeof to, "%s/%s/versions/%s/record.json", folder, id, version);
-        const bool noted = om_write_file(to, record.s, record.n);
-        snprintf(to, sizeof to, "%s/%s/versions/%s/search.sqlite", folder, id, version);
-        const bool found = noted && om_move_file(index, to);
-        snprintf(to, sizeof to, "%s/%s/versions/%s/package.mbtiles", folder, id, version);
-        if (found && om_move_file(part, to)) {
-            char active[100];
-            const int n = snprintf(active, sizeof active, "{\"schema\":1,\"version\":\"%s\"}", version);
-            snprintf(to, sizeof to, "%s/%s/active.json", folder, id);
-            if (om_write_file(to, active, (size_t)n)) s = OM_OK;
+        om_now(now);
+        put_source(&record, id, from);
+        put(&record, "  \"downloaded_at\": "); put_string(&record, from->downloaded_at ? from->downloaded_at : now);
+        put(&record, ",\n  \"verified_at\": \"%s\",\n  \"byte_length\": %llu,\n  \"sha256\": \"%s\",\n", now, size, hex);
+        put(&record, "  \"attribution\": \"\xc2\xa9 OpenStreetMap contributors\",\n  \"license_url\": \"https://www.openstreetmap.org/copyright\",\n%s", what.s);
+        s = place(base, OM_KIND_MAP, part, index, now, hex, &record);
+    }
+    if (s == OM_OK || s == OM_ERR_FORMAT) clear(base); else om_remove_file(index);
+    free(what.s);
+    free(record.s);
+    return s;
+}
+
+om_status om_install_lands(const char *folder, const char *id, const om_origin *from, om_progress tell, void *with, om_stop stop, void *stop_with) {
+    if (!known(folder, id) || !from || !from->url) return OM_ERR_ARGUMENT;
+    char base[PATH_ROOM - 100], part[PATH_ROOM], hex[65] = "", now[24];
+    uint64_t size;
+    double at[4] = {0};
+    text what = {0}, record = {0};
+    om_kind_folder(folder, id, OM_KIND_LANDS, base, sizeof base);
+    snprintf(part, sizeof part, "%s/staging/package.part", base);
+    om_status s = fingerprint(part, hex, &size, tell, with, stop, stop_with);
+    if (s == OM_OK) s = examine(part, om_offer_find(id), true, &what, at, stop, stop_with);
+    if (s == OM_OK) {
+        static const char *const names[] = {"flood_product", "flood_effective", "public_lands", "built_at"};
+        om_now(now);
+        put_source(&record, id, from);
+        put(&record, "  \"byte_length\": %llu,\n  \"sha256\": \"%s\",\n  \"downloaded_at\": ", size, hex); put_string(&record, from->downloaded_at ? from->downloaded_at : now);
+        put(&record, ",\n");
+        put_bounds(&record, at, "  ");
+        put(&record, "  \"sources\": {");
+        sqlite3 *db = om_database(part);
+        for (int32_t i = 0; i < 4; ++i) {
+            char key[60];
+            snprintf(key, sizeof key, "offline-us-maps:%s", names[i]);
+            char *v = db ? value(db, key) : NULL;
+            put(&record, "%s\n    \"%s\": ", i ? "," : "", names[i]);
+            put_string(&record, v ? v : "");
+            free(v);
+        }
+        sqlite3_close(db);
+        put(&record, "\n  },\n  \"attribution\": \"Flood zones: FEMA National Flood Hazard Layer. Public lands: USGS PAD-US. Both public domain.\"\n}\n");
+        s = place(base, OM_KIND_LANDS, part, NULL, now, hex, &record);
+    }
+    if (s == OM_OK || s == OM_ERR_FORMAT) clear(base);
+    free(what.s);
+    free(record.s);
+    return s;
+}
+
+/* ---- Addresses, fuel and outdoor places ---- */
+static bool one_text(sqlite3 *db, const char *sql, char *out, size_t size) {
+    sqlite3_stmt *q = NULL;
+    const char *v = sqlite3_prepare_v2(db, sql, -1, &q, NULL) == SQLITE_OK && sqlite3_step(q) == SQLITE_ROW ? (const char *)sqlite3_column_text(q, 0) : NULL;
+    const bool ok = v && strlen(v) < size;
+    if (ok) strcpy(out, v);
+    sqlite3_finalize(q);
+    return ok;
+}
+bool om_places_record(const char *file, char *out, size_t size) {
+    char schema[20];
+    sqlite3 *db = file && out && size ? om_database(file) : NULL;
+    const bool ok = db && one_text(db, "SELECT value FROM meta WHERE key = 'extras_schema'", schema, sizeof schema) && !strcmp(schema, "2") && one_text(db, "SELECT value FROM meta WHERE key = 'record'", out, size);
+    sqlite3_close(db);
+    return ok;
+}
+om_status om_install_places(const char *folder, const char *id, const char *sha256, const char *record, om_progress tell, void *with, om_stop stop, void *stop_with) {
+    if (!known(folder, id) || !sha256 || !record) return OM_ERR_ARGUMENT;
+    char base[PATH_ROOM - 100], part[PATH_ROOM], hex[65] = "", now[24], said[40];
+    uint64_t size;
+    asked a = {stop, stop_with};
+    om_kind_folder(folder, id, OM_KIND_PLACES, base, sizeof base);
+    snprintf(part, sizeof part, "%s/staging/package.part", base);
+    om_status s = fingerprint(part, hex, &size, tell, with, stop, stop_with);
+    if (s == OM_OK && strcmp(hex, sha256)) s = OM_ERR_FORMAT;
+    if (s == OM_OK) {
+        sqlite3 *db = om_database(part);
+        if (db) sqlite3_progress_handler(db, 20000, give_up, &a);
+        /* Only where nobody lives there are no towns. */
+        const bool ok = db && one_text(db, "PRAGMA quick_check(1)", said, sizeof said) && !strcmp(said, "ok") && one_text(db, "SELECT COUNT(*) FROM entries", said, sizeof said) &&
+            one_text(db, "SELECT EXISTS (SELECT 1 FROM towns) OR NOT (EXISTS (SELECT 1 FROM stations) OR EXISTS (SELECT 1 FROM addresses))", said, sizeof said) && !strcmp(said, "1");
+        sqlite3_close(db);
+        s = give_up(&a) ? OM_STOPPED : ok ? OM_OK : OM_ERR_FORMAT;
+    }
+    if (s == OM_OK) {
+        const text all = {(char *)record, strlen(record), 0, false};
+        om_now(now);
+        s = place(base, OM_KIND_PLACES, part, NULL, now, hex, &all);
+    }
+    if (s == OM_OK || s == OM_ERR_FORMAT) clear(base);
+    return s;
+}
+
+/* ---- Heights, out of an archive of the whole world ----
+   PMTiles, version 3: a header of 127 bytes, a directory of tiles by their number along a Hilbert curve, more such directories that this
+   one names, and the pictures. */
+enum { HEADER = 127, NEAR_BY = 512 << 10, AT_ONCE = 16 << 20, DEEPEST = 12, LEVELS = 4 };
+static const uint64_t MOST_HEIGHTS = (uint64_t)40 << 30;
+typedef struct spot { uint64_t id, from; uint32_t length; int32_t x, y; int32_t z; bool here; } spot;
+typedef struct entry { uint64_t id, from; uint32_t length, run; } entry;
+typedef struct directory { uint64_t from; entry *all; size_t count; } directory;
+typedef struct heights { const om_archive *a; uint64_t root, root_size, leaves, leaves_size, data, data_size; int32_t packing, low, high; directory open[LEVELS]; } heights;
+
+static void squares(const double at[4], int32_t z, int32_t out[4]) {
+    const om_point a = om_from_degrees(at[0], at[3]), b = om_from_degrees(at[2], at[1]);
+    const double n = (double)((int64_t)1 << z), v[4] = {a.x * n, a.y * n, b.x * n, b.y * n};
+    for (int32_t i = 0; i < 4; ++i) out[i] = v[i] < 0 ? 0 : v[i] >= n ? (int32_t)n - 1 : (int32_t)v[i];
+}
+bool om_same_ground(const double a[4], const double b[4]) {
+    int32_t x[4], y[4];
+    squares(a, DEEPEST, x);
+    squares(b, DEEPEST, y);
+    return !memcmp(x, y, sizeof x);
+}
+static uint64_t along_curve(int32_t z, uint32_t x, uint32_t y) {
+    uint64_t d = (((uint64_t)1 << (2 * z)) - 1) / 3;
+    for (uint32_t s = z ? 1u << (z - 1) : 0; s; s >>= 1) {
+        const uint32_t rx = (x & s) != 0, ry = (y & s) != 0;
+        d += (uint64_t)s * s * ((3 * rx) ^ ry);
+        if (!ry) {
+            if (rx) { x = s - 1 - x; y = s - 1 - y; }
+            const uint32_t t = x;
+            x = y;
+            y = t;
         }
     }
-    if (s == OM_OK || s == OM_ERR_FORMAT) clear(folder, id); else om_remove_file(index);
-    free(what.s);
+    return d;
+}
+static uint64_t eight(const unsigned char *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static bool varint(const unsigned char **p, const unsigned char *end, uint64_t *v) {
+    *v = 0;
+    for (int32_t shift = 0; shift < 64 && *p < end; shift += 7) { const unsigned char c = *(*p)++; *v |= (uint64_t)(c & 127) << shift; if (c < 128) return true; }
+    return false;
+}
+static om_status read_directory(const heights *h, uint64_t from, uint64_t size, directory *out) {
+    if (!size || size > AT_ONCE) return OM_ERR_FORMAT;
+    unsigned char *raw = malloc((size_t)size), *open = NULL;
+    size_t n = (size_t)size;
+    om_status s = raw ? h->a->fetch(h->a->with, from, (uint32_t)size, raw) : OM_ERR_MEMORY;
+    if (s == OM_OK && h->packing == 2) { s = om_gunzip(raw, n, (size_t)256 << 20, &open, &n); free(raw); raw = open; }
+    if (s == OM_OK) {
+        const unsigned char *p = raw, *end = raw + n;
+        uint64_t count, v, id = 0;
+        entry *all = varint(&p, end, &count) && count <= n ? calloc((size_t)count + 1, sizeof *all) : NULL;
+        bool ok = all != NULL;
+        for (size_t i = 0; ok && i < count; ++i) { ok = varint(&p, end, &v) && v <= UINT64_MAX - id; all[i].id = id += v; }
+        for (size_t i = 0; ok && i < count; ++i) { ok = varint(&p, end, &v) && v <= UINT32_MAX; all[i].run = (uint32_t)v; }
+        for (size_t i = 0; ok && i < count; ++i) { ok = varint(&p, end, &v) && v <= AT_ONCE; all[i].length = (uint32_t)v; }
+        for (size_t i = 0; ok && i < count; ++i) { ok = varint(&p, end, &v) && (v || i); all[i].from = v ? v - 1 : i ? all[i - 1].from + all[i - 1].length : 0; }
+        if (ok) { free(out->all); *out = (directory){from, all, (size_t)count}; } else { free(all); s = OM_ERR_FORMAT; }
+    }
+    free(raw);
+    return s;
+}
+/* The tiles are asked for in the order of their numbers, so only the directories on the way to the last one are kept. */
+static om_status find_tile(heights *h, spot *w) {
+    for (int32_t level = 0; level < LEVELS; ++level) {
+        const directory *d = &h->open[level];
+        size_t low = 0, high = d->count;
+        while (low < high) { const size_t at = (low + high) / 2; if (d->all[at].id <= w->id) low = at + 1; else high = at; }
+        if (!low) return OM_OK;
+        const entry e = d->all[low - 1];
+        if (e.run) {
+            if (w->id - e.id >= e.run) return OM_OK;
+            if (!e.length || e.from > h->data_size || e.length > h->data_size - e.from) return OM_ERR_FORMAT;
+            w->from = h->data + e.from;
+            w->length = e.length;
+            return OM_OK;
+        }
+        if (level + 1 == LEVELS || e.from > h->leaves_size || e.length > h->leaves_size - e.from) return OM_ERR_FORMAT;
+        if (h->open[level + 1].all && h->open[level + 1].from == h->leaves + e.from) continue;
+        const om_status s = read_directory(h, h->leaves + e.from, e.length, &h->open[level + 1]);
+        if (s != OM_OK) return s;
+    }
+    return OM_ERR_FORMAT;
+}
+static int by_number(const void *a, const void *b) { const spot *x = a, *y = b; return (x->id > y->id) - (x->id < y->id); }
+static int by_place(const void *a, const void *b) {
+    const spot *x = a, *y = b;
+    return x->from != y->from ? (x->from > y->from) - (x->from < y->from) : x->length != y->length ? (x->length > y->length) - (x->length < y->length) : by_number(a, b);
+}
+static om_status find_tiles(heights *h, const double area[4], spot **out, size_t *count, asked *a) {
+    unsigned char head[HEADER];
+    om_status s = h->a->fetch(h->a->with, 0, HEADER, head);
+    if (s != OM_OK) return s;
+    h->root = eight(head + 8); h->root_size = eight(head + 16); h->leaves = eight(head + 40); h->leaves_size = eight(head + 48); h->data = eight(head + 56); h->data_size = eight(head + 64);
+    h->packing = head[97]; h->low = head[100]; h->high = head[101] < DEEPEST ? head[101] : DEEPEST;
+    const uint64_t all = h->a->length;
+    /* Pictures in WebP, not packed again */
+    if (memcmp(head, "PMTiles", 7) || head[7] != 3 || (h->packing != 1 && h->packing != 2) || head[98] != 1 || head[99] != 4 || h->low > h->high ||
+        h->root > all || h->root_size > all - h->root || h->leaves > all || h->leaves_size > all - h->leaves || h->data > all || h->data_size > all - h->data) return OM_ERR_FORMAT;
+    if ((s = read_directory(h, h->root, h->root_size, &h->open[0])) != OM_OK) return s;
+    size_t n = 0, k = 0;
+    int32_t q[4];
+    for (int32_t z = h->low; z <= h->high; ++z) { squares(area, z, q); n += (size_t)(q[2] - q[0] + 1) * (size_t)(q[3] - q[1] + 1); }
+    spot *w = calloc(n, sizeof *w);
+    if (!w) return OM_ERR_MEMORY;
+    for (int32_t z = h->low; z <= h->high; ++z) { squares(area, z, q); for (int32_t x = q[0]; x <= q[2]; ++x) for (int32_t y = q[1]; y <= q[3]; ++y) w[k++] = (spot){.id = along_curve(z, (uint32_t)x, (uint32_t)y), .z = z, .x = x, .y = y}; }
+    qsort(w, n, sizeof *w, by_number);
+    k = 0;
+    for (size_t i = 0; s == OM_OK && i < n; ++i) { if (i % 1024 == 0 && give_up(a)) s = OM_STOPPED; else if ((s = find_tile(h, &w[i])) == OM_OK && w[i].length) w[k++] = w[i]; }
+    if (s == OM_OK && !k) s = OM_ERR_FORMAT;
+    if (s != OM_OK) { free(w); return s; }
+    qsort(w, k, sizeof *w, by_place);
+    *out = w;
+    *count = k;
+    return OM_OK;
+}
+static bool run_sql(sqlite3 *db, const char *sql) { return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK; }
+/* The database of an unfinished download, or a new one; and marks what it has already. */
+static sqlite3 *open_heights(const char *file, bool fresh, spot *w, size_t n) {
+    sqlite3 *db = NULL;
+    sqlite3_stmt *q = NULL;
+    if (fresh) om_remove_file(file);
+    bool ok = sqlite3_open_v2(file, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL) == SQLITE_OK && run_sql(db, "PRAGMA journal_mode = DELETE; PRAGMA synchronous = NORMAL;"
+        "CREATE TABLE IF NOT EXISTS metadata (name TEXT PRIMARY KEY, value TEXT);"
+        "CREATE TABLE IF NOT EXISTS tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB, PRIMARY KEY (zoom_level, tile_column, tile_row));") &&
+        sqlite3_prepare_v2(db, "SELECT 1 FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?", -1, &q, NULL) == SQLITE_OK;
+    for (size_t i = 0; ok && i < n; ++i) {
+        w[i].here = false;
+        if (fresh) continue;
+        sqlite3_bind_int(q, 1, w[i].z);
+        sqlite3_bind_int(q, 2, w[i].x);
+        sqlite3_bind_int(q, 3, (1 << w[i].z) - 1 - w[i].y);
+        const int got = sqlite3_step(q);
+        w[i].here = got == SQLITE_ROW;
+        ok = got == SQLITE_ROW || got == SQLITE_DONE;
+        sqlite3_reset(q);
+    }
+    sqlite3_finalize(q);
+    if (!ok) { sqlite3_close(db); db = NULL; }
+    return db;
+}
+static om_status load_heights(sqlite3 *db, const om_archive *from, const spot *w, size_t n, om_progress tell, void *with, asked *a) {
+    unsigned char *data = malloc(AT_ONCE);
+    sqlite3_stmt *q = NULL;
+    uint64_t all = 0, done = 0;
+    om_status s = !data ? OM_ERR_MEMORY : sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?)", -1, &q, NULL) == SQLITE_OK ? OM_OK : OM_ERR_IO;
+#define AGAIN(i) ((i) && w[i].from == w[(i) - 1].from && w[i].length == w[(i) - 1].length)       /* several squares share one picture, of the sea for instance */
+    for (size_t i = 0; i < n; ++i) { if (!AGAIN(i)) all += w[i].length; if (!AGAIN(i) && w[i].here) done += w[i].length; }
+    for (size_t i = 0; s == OM_OK && i < n;) {
+        if (w[i].here) { ++i; continue; }
+        /* What lies close together is fetched at once. */
+        const uint64_t begin = w[i].from;
+        uint64_t end = begin + w[i].length;
+        size_t last = i;
+        for (size_t k = i + 1; k < n && w[k].from <= end + NEAR_BY && w[k].from + w[k].length - begin <= AT_ONCE; ++k) if (!w[k].here) { if (w[k].from + w[k].length > end) end = w[k].from + w[k].length; last = k; }
+        if (tell) tell(with, OM_STEP_LOAD, done, all);
+        if (give_up(a)) { s = OM_STOPPED; break; }
+        s = from->fetch(from->with, begin, (uint32_t)(end - begin), data);
+        if (s != OM_OK) break;
+        if (!run_sql(db, "BEGIN")) { s = OM_ERR_IO; break; }
+        for (size_t k = i; s == OM_OK && k <= last; ++k) {
+            const unsigned char *p = data + (w[k].from - begin);
+            if (w[k].here) continue;
+            if (w[k].length < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WEBP", 4)) { s = OM_ERR_FORMAT; break; }
+            sqlite3_bind_int(q, 1, w[k].z);
+            sqlite3_bind_int(q, 2, w[k].x);
+            sqlite3_bind_int(q, 3, (1 << w[k].z) - 1 - w[k].y);
+            sqlite3_bind_blob(q, 4, p, (int)w[k].length, SQLITE_STATIC);
+            if (sqlite3_step(q) != SQLITE_DONE) s = OM_ERR_IO;
+            sqlite3_reset(q);
+            if (!AGAIN(k)) done += w[k].length;
+        }
+        if (!run_sql(db, s == OM_OK ? "COMMIT" : "ROLLBACK") && s == OM_OK) s = OM_ERR_IO;
+        i = last + 1;
+    }
+#undef AGAIN
+    if (s == OM_OK && tell) tell(with, OM_STEP_LOAD, all, all);
+    sqlite3_finalize(q);
+    free(data);
+    return s;
+}
+om_status om_install_terrain(const char *folder, const char *id, const om_archive *archive, const double area[4], uint64_t spare, uint64_t *needed,
+                             om_progress tell, void *with, om_stop stop, void *stop_with) {
+    if (!known(folder, id) || !archive || !archive->fetch || !archive->from.url || !area || !needed) return OM_ERR_ARGUMENT;
+    const char *mark = archive->from.etag ? archive->from.etag : archive->from.last_modified;
+    if (!mark) return OM_ERR_ARGUMENT;
+    char base[PATH_ROOM - 100], part[PATH_ROOM], state[PATH_ROOM], hex[65] = "", now[24], credit[16384];
+    asked a = {stop, stop_with};
+    heights h = {.a = archive};
+    spot *w = NULL;
+    size_t n = 0, had = 0;
+    text same = {0}, record = {0};
+    sqlite3 *db = NULL;
+    om_kind_folder(folder, id, OM_KIND_TERRAIN, base, sizeof base);
+    snprintf(part, sizeof part, "%s/staging/terrain.part.mbtiles", base);
+    snprintf(state, sizeof state, "%s/staging/staging.json", base);
+    om_status s = find_tiles(&h, area, &w, &n, &a);
+    for (int32_t i = 0; i < LEVELS; ++i) free(h.open[i].all);
+    if (s != OM_OK) { free(w); return s; }
+
+    uint64_t kept = 0, missing = 0;
+    for (size_t i = 0; i < n; ++i) if (!i || w[i].from != w[i - 1].from || w[i].length != w[i - 1].length) kept += w[i].length;
+    /* Written as Offline Maps writes it, so that either goes on with what the other began */
+    static const char *const names[] = {"west", "south", "east", "north"};
+    put(&same, "{\"url\":"); put_string(&same, archive->from.url);
+    put(&same, ",\"validator\":"); put_string(&same, mark);
+    put(&same, ",\"bounds\":{");
+    for (int32_t i = 0; i < 4; ++i) { put(&same, "%s\"%s\":", i ? "," : "", names[i]); put_number(&same, area[i]); }
+    put(&same, "},\"max_zoom\":%d}", h.high);
+    if (same.failed) s = OM_ERR_MEMORY;
+    else if (kept > MOST_HEIGHTS) s = OM_ERR_FORMAT;
+    char *before = s == OM_OK ? (char *)om_read_file(state, 1 << 16, &had) : NULL;
+    if (s == OM_OK && before && !strcmp(before, same.s)) db = open_heights(part, false, w, n);
+    if (s == OM_OK && !db) {
+        if (!om_write_file(state, same.s, same.n) || (db = open_heights(part, true, w, n)) == NULL) s = OM_ERR_IO;
+    }
+    free(before);
+    if (s == OM_OK) {
+        wchar_t wide[PATH_ROOM];
+        ULARGE_INTEGER room = {0};
+        for (size_t i = 0; i < n; ++i) if (!w[i].here) missing += w[i].length;
+        *needed = missing + spare;
+        snprintf(state, sizeof state, "%s/staging", base);
+        if (!wide_path(state, wide) || !GetDiskFreeSpaceExW(wide, &room, NULL, NULL)) s = OM_ERR_IO;
+        else if (room.QuadPart < *needed) s = OM_ERR_SPACE;
+    }
+    if (s == OM_OK) s = load_heights(db, archive, w, n, tell, with, &a);
+    if (s == OM_OK) {
+        if (tell) tell(with, OM_STEP_CHECK, 0, 0);
+        char count[40];
+        if (!one_text(db, "SELECT COUNT(*) FROM tiles", count, sizeof count)) s = OM_ERR_IO;
+        else if (strtoull(count, NULL, 10) != n) s = OM_ERR_FORMAT;
+    }
+    if (s == OM_OK) {
+        om_terrain_credit(id, credit, sizeof credit);
+        text bounds = {0};
+        for (int32_t i = 0; i < 4; ++i) { put(&bounds, i ? "," : ""); put_number(&bounds, area[i]); }
+        char title[200], least[8], most[8];
+        snprintf(title, sizeof title, "%s terrain", om_offer_at(om_offer_find(id)).name);
+        snprintf(least, sizeof least, "%d", h.low);
+        snprintf(most, sizeof most, "%d", h.high);
+        const char *const said[][2] = {{"name", title}, {"format", "webp"}, {"encoding", "terrarium"}, {"minzoom", least}, {"maxzoom", most}, {"bounds", bounds.s}, {"attribution", credit}};
+        sqlite3_stmt *q = NULL;
+        bool ok = !bounds.failed && run_sql(db, "BEGIN") && sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO metadata (name, value) VALUES (?, ?)", -1, &q, NULL) == SQLITE_OK;
+        for (int32_t i = 0; ok && i < 7; ++i) {
+            sqlite3_bind_text(q, 1, said[i][0], -1, SQLITE_STATIC);
+            sqlite3_bind_text(q, 2, said[i][1], -1, SQLITE_STATIC);
+            ok = sqlite3_step(q) == SQLITE_DONE;
+            sqlite3_reset(q);
+        }
+        sqlite3_finalize(q);
+        if (!ok || !run_sql(db, "COMMIT")) s = OM_ERR_IO;
+        free(bounds.s);
+    }
+    if (db && sqlite3_close(db) != SQLITE_OK && s == OM_OK) s = OM_ERR_IO;
+    if (s == OM_OK) {
+        BCRYPT_HASH_HANDLE hash = NULL;
+        unsigned char sum[32] = {0};
+        if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash, NULL, 0, NULL, 0, 0) < 0 || BCryptHashData(hash, (PUCHAR)same.s, (ULONG)same.n, 0) < 0 || BCryptFinishHash(hash, sum, 32, 0) < 0) s = OM_ERR_IO;
+        if (hash) BCryptDestroyHash(hash);
+        for (int32_t i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", sum[i]);
+        om_now(now);
+        put_source(&record, id, &archive->from);
+        put(&record, "  \"archive_length\": %llu,\n", archive->length);
+        put_bounds(&record, area, "  ");
+        put(&record, "  \"min_zoom\": %d,\n  \"max_zoom\": %d,\n  \"tiles\": %llu,\n  \"bytes\": %llu,\n  \"downloaded_at\": \"%s\",\n  \"attribution\": ", h.low, h.high, (unsigned long long)n, kept, now);
+        put_string(&record, credit);
+        put(&record, "\n}\n");
+        if (s == OM_OK) s = place(base, OM_KIND_TERRAIN, part, NULL, now, hex, &record);
+    }
+    if (s == OM_OK || s == OM_ERR_FORMAT) clear(base);
+    free(w);
+    free(same.s);
     free(record.s);
     return s;
 }
@@ -277,31 +650,33 @@ static bool is_version(const char *s) {
     }
     return !s[i] || !strcmp(s + i, "-old");
 }
-int32_t om_tidy_region(const char *folder, const char *id) {
-    if (!known(folder, id)) return 0;
+int32_t om_tidy_region(const char *folder, const char *id, om_kind kind) {
+    if (!known(folder, id) || (unsigned)kind >= OM_KINDS) return 0;
     char path[PATH_ROOM], old[PATH_ROOM + 8];
     wchar_t a[PATH_ROOM], b[PATH_ROOM + 8];
     size_t size;
+    char base[PATH_ROOM - 200];
+    om_kind_folder(folder, id, kind, base, sizeof base);
     om_lock *lock;
-    if (om_lock_region(folder, id, &lock) != OM_OK) return 1;
-    snprintf(path, sizeof path, "%s/%s/active.json", folder, id);
+    if (om_lock_region(folder, id, kind, &lock) != OM_OK) return 1;
+    snprintf(path, sizeof path, "%s/active.json", base);
     char *active = (char *)om_read_file(path, 1 << 16, &size), *v = active ? strstr(active, "\"version\"") : NULL, now[64] = "";
     if (v && (v = strchr(v + 9, '"')) != NULL && strcspn(v + 1, "\"") < sizeof now) snprintf(now, sizeof now, "%.*s", (int)strcspn(v + 1, "\""), v + 1);
     free(active);
-    snprintf(path, sizeof path, "%s/%s/versions/%s/package.mbtiles", folder, id, now);
+    snprintf(path, sizeof path, "%s/versions/%s/%s", base, now, kinds[kind].file);
     int32_t left = 0, n = 0;
     /* Only beside a map that is there */
     if (is_version(now) && wide_path(path, a) && GetFileAttributesW(a) != INVALID_FILE_ATTRIBUTES) {
-        snprintf(path, sizeof path, "%s/%s/versions", folder, id);
+        snprintf(path, sizeof path, "%s/versions", base);
         om_id *all = om_list_folders(path, &n);
         for (int32_t i = 0; all && i < n; ++i) {
             if (!is_version(all[i].text) || !strcmp(all[i].text, now)) continue;
-            snprintf(path, sizeof path, "%s/%s/versions/%s", folder, id, all[i].text);
+            snprintf(path, sizeof path, "%s/versions/%s", base, all[i].text);
             snprintf(old, sizeof old, "%s%s", path, strstr(all[i].text, "-old") ? "" : "-old");
             /* Windows does not rename a folder with an open file in it: so it is all or nothing. */
             if (!wide_path(path, a) || !MultiByteToWideChar(CP_UTF8, 0, old, -1, b, PATH_ROOM + 8) || (strcmp(path, old) && !MoveFileExW(a, b, 0))) { ++left; continue; }
-            static const char *const files[] = {"package.mbtiles", "search.sqlite", "record.json"};
-            for (int32_t k = 0; k < 3; ++k) { char file[PATH_ROOM + 40]; snprintf(file, sizeof file, "%s/%s", old, files[k]); om_remove_file(file); }
+            static const char *const files[] = {"search.sqlite", "record.json"};
+            for (int32_t k = 0; k < 3; ++k) { char file[PATH_ROOM + 40]; snprintf(file, sizeof file, "%s/%s", old, k < 2 ? files[k] : kinds[kind].file); om_remove_file(file); }
             if (!RemoveDirectoryW(b)) ++left;
         }
         free(all);

@@ -12,8 +12,9 @@
 class MapsWindow::Filter final : public QSortFilterProxyModel {
 public:
     using QSortFilterProxyModel::QSortFilterProxyModel;
-    void set(int show, const QString &words) {
+    void set(int kind, int show, const QString &words) {
         beginFilterChange();
+        kind_ = kind;
         show_ = show;
         words_ = words.split(' ', Qt::SkipEmptyParts);
         endFilterChange(QSortFilterProxyModel::Direction::Rows);
@@ -21,12 +22,13 @@ public:
 private:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override {
         const QModelIndex i = sourceModel()->index(row, 0, parent);
+        if (i.data(MapsModel::KindRole).toInt() != kind_) return false;
         const bool here = i.data(MapsModel::IsHereRole).toBool();
         if ((show_ == Here && !here) || (show_ == NotHere && here) || (show_ == Newer && !i.data(MapsModel::IsNewerRole).toBool())) return false;
         const QString name = i.data().toString();
         return std::ranges::all_of(words_, [&](const QString &w) { return name.contains(w, Qt::CaseInsensitive); });
     }
-    int show_ = All;
+    int kind_ = OM_KIND_MAP, show_ = All;
     QStringList words_;
 };
 
@@ -46,14 +48,21 @@ MapsWindow::MapsWindow(MapsModel &model, QWidget *parent) : QDialog(parent), mod
     top->addWidget(folder);
     all->addLayout(top);
 
+    kinds_ = new QTabBar;
+    kinds_->setDrawBase(false);
+    kinds_->setExpanding(false);
+    kinds_->setAccessibleName(tr("What to show"));
+    for (int k = 0; k < OM_KINDS; ++k) kinds_->addTab(MapsModel::title(om_kind(k)));
+    all->addWidget(kinds_);
+
     auto *row = new QHBoxLayout;
     find_ = new QLineEdit;
     find_->setPlaceholderText(tr("Find a country or region"));
     find_->setClearButtonEnabled(true);
     find_->setAccessibleName(find_->placeholderText());
     show_ = new QComboBox;
-    show_->setAccessibleName(tr("Which maps to show"));
-    show_->addItems({tr("All maps"), tr("On this computer"), tr("Not on this computer"), tr("Newer version available")});
+    show_->setAccessibleName(tr("Which regions to show"));
+    show_->addItems({tr("All regions"), tr("On this computer"), tr("Not on this computer"), tr("Newer version available")});
     row->addWidget(find_, 1);
     row->addWidget(show_);
     all->addLayout(row);
@@ -97,7 +106,7 @@ MapsWindow::MapsWindow(MapsModel &model, QWidget *parent) : QDialog(parent), mod
     all->addLayout(going);
 
     auto *bottom = new QHBoxLayout;
-    check_ = new QPushButton(tr("Check for &Newer Maps"));
+    check_ = new QPushButton(tr("Check for &Newer Versions"));
     get_ = new QPushButton;
     get_->setDefault(true);
     for (auto *b : {check_, get_}) b->setMinimumHeight(32);
@@ -106,9 +115,10 @@ MapsWindow::MapsWindow(MapsModel &model, QWidget *parent) : QDialog(parent), mod
     bottom->addWidget(get_);
     all->addLayout(bottom);
 
-    const auto filter = [this] { filter_->set(show_->currentIndex(), find_->text()); refresh(); };
+    const auto filter = [this] { filter_->set(kinds_->currentIndex(), show_->currentIndex(), find_->text()); refresh(); };
     connect(find_, &QLineEdit::textChanged, this, filter);
     connect(show_, &QComboBox::currentIndexChanged, this, filter);
+    connect(kinds_, &QTabBar::currentChanged, this, [this, filter] { table_->clearSelection(); filter(); table_->scrollToTop(); });
     connect(folder, &QPushButton::clicked, this, &MapsWindow::folderWanted);
     connect(check_, &QPushButton::clicked, this, [this] { model_.check(); });
     connect(get_, &QPushButton::clicked, this, &MapsWindow::act);
@@ -138,8 +148,16 @@ void MapsWindow::refresh() {
     where_->setToolTip(where_->text());
 
     // After looking for newer maps, those are what matters.
-    if (wasChecking_ && !model_.checking() && model_.newer()) { find_->clear(); table_->clearSelection(); show_->setCurrentIndex(Newer); }
+    const bool answered = wasChecking_ && !model_.checking();
     wasChecking_ = model_.checking();
+    int first = -1;
+    for (int k = 0; k < OM_KINDS; ++k) {
+        const int n = model_.newer(om_kind(k));
+        const QString title = MapsModel::title(om_kind(k)), text = n ? tr("%1 (%2 newer)").arg(title).arg(n) : title;
+        if (kinds_->tabText(k) != text) kinds_->setTabText(k, text);
+        if (n && first < 0) first = k;
+    }
+    if (answered && first >= 0) { find_->clear(); table_->clearSelection(); kinds_->setCurrentIndex(model_.newer(kind()) ? kind() : first); show_->setCurrentIndex(Newer); }
 
     const std::vector<int> rows = chosen();
     qint64 bytes = 0;
@@ -147,13 +165,16 @@ void MapsWindow::refresh() {
     for (int row : rows) { bytes += model_.bytes(row); updates += model_.index(row, 0).data(MapsModel::IsHereRole).toBool(); }
     const bool all = table_->selectionModel()->selectedRows().isEmpty();
     const int n = int(rows.size());
-    get_->setText(!n ? tr("&Download") : n == 1 ? (updates ? tr("&Update 1 Map (%1)") : tr("&Download 1 Map (%1)")).arg(sizeText(bytes))
-                  : (updates == n ? all ? tr("&Update All %1 Maps (%2)") : tr("&Update %1 Maps (%2)") : tr("&Download %1 Maps (%2)")).arg(n).arg(sizeText(bytes)));
+    const QString count = kind() == OM_KIND_MAP ? n == 1 ? tr("1 Map") : tr("%1 Maps").arg(n) : n == 1 ? tr("1 Region") : tr("%1 Regions").arg(n);
+    get_->setText(!n ? tr("&Download") : (updates < n ? tr("&Download %1 (%2)") : all && n > 1 ? tr("&Update All %1 (%2)") : tr("&Update %1 (%2)")).arg(count, sizeText(bytes)));
     get_->setEnabled(n && !model_.checking() && model_.reachable());
-    check_->setEnabled(!model_.busy() && model_.ready() && model_.here());
+    check_->setEnabled(!model_.busy() && model_.ready() && model_.here(OM_KIND_MAP));
 
     const QString text = !model_.ready() ? tr("Looking through your maps…") : !model_.doing().isEmpty() ? model_.doing()
-        : tr("%1 of %2 maps are on this computer. Choose maps in the list to download or update them.").arg(model_.here()).arg(model_.rowCount());
+        : (kind() == OM_KIND_MAP ? tr("You have %1 of %2 maps. Choose maps in the list to download or update them.")
+           : kind() == OM_KIND_PLACES ? tr("House numbers, fuel, charging and outdoor places. You have them for %1 of %2 regions.")
+           : kind() == OM_KIND_TERRAIN ? tr("Hill shading and contour lines. You have them for %1 of %2 regions.")
+           : tr("Flood zones and public lands in the United States. You have them for %1 of %2 regions.")).arg(model_.here(kind())).arg(model_.all(kind()));
     doing_->setText(text);
     progress_->setVisible(model_.busy());
     stop_->setVisible(model_.busy());

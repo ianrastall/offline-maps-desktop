@@ -6,12 +6,18 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QThread>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <cstdio>
 #include <map>
+#include <thread>
 #include <winsqlite/winsqlite3.h>
+#define NOMINMAX
+#include <windows.h>
 
 static int failures = 0;
 static void expect(bool good, const char *what) { if (!good) { ++failures; fprintf(stderr, "Not as expected: %s\n", what); } }
@@ -29,6 +35,7 @@ class Server {
 public:
     std::map<QByteArray, Served> files;
     std::vector<QByteArray> asked;                       // "GET /path bytes=1-"
+    int breakAt = -1;                                    // the connection breaks at this request with a body
     int refusing = 0;                                    // a status for everything
     Server() {
         server_.listen(QHostAddress::LocalHost);
@@ -50,6 +57,7 @@ private:
         for (const QByteArray &line : all.split('\n')) if (line.toLower().startsWith(name + ":")) return line.mid(name.size() + 1).trimmed();
         return {};
     }
+    static qint64 lastOf(const QByteArray &range, const Served &f) { return range.endsWith('-') ? f.body.size() - 1 : std::min<qint64>(range.mid(range.indexOf('-') + 1).toLongLong(), f.body.size() - 1); }
     void answer(QTcpSocket &s, const QByteArray &all) {
         const QByteArray method = all.split(' ')[0], path = all.split(' ')[1], range = header(all, "range");
         asked.push_back(method + ' ' + path + (range.isEmpty() ? QByteArray() : QByteArray(" " + range)));
@@ -63,14 +71,16 @@ private:
             return;
         }
         const Served &f = it->second;
-        const qint64 from = f.ranges && range.startsWith("bytes=") && header(all, "if-range") == f.etag ? range.mid(6).chopped(1).toLongLong() : 0;
-        QByteArray body = f.body.mid(from), top = from ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + QByteArray::number(from + (f.wrongRange ? 1 : 0)) + "-" + QByteArray::number(f.body.size() - 1) + "/" + QByteArray::number(f.body.size()) + "\r\n" : QByteArray("HTTP/1.1 200 OK\r\n");
+        const qint64 from = f.ranges && range.startsWith("bytes=") && header(all, "if-range") == f.etag ? range.mid(6, range.indexOf('-') - 6).toLongLong() : 0;
+        const bool part = !range.isEmpty() && f.ranges && (header(all, "if-range").isEmpty() || header(all, "if-range") == f.etag);
+        QByteArray body = f.body.mid(from, (part ? lastOf(range, f) : f.body.size() - 1) - from + 1), top = part ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + QByteArray::number(from + (f.wrongRange ? 1 : 0)) + "-" + QByteArray::number(lastOf(range, f)) + "/" + QByteArray::number(f.body.size()) + "\r\n" : QByteArray("HTTP/1.1 200 OK\r\n");
         top += "Content-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n";
         if (!f.etag.isEmpty()) top += "ETag: " + f.etag + "\r\n";
         if (!f.modified.isEmpty()) top += "Last-Modified: " + f.modified + "\r\n";
         if (f.ranges) top += "Accept-Ranges: bytes\r\n";
         s.write(top + "\r\n");
         if (method == "HEAD") { s.disconnectFromHost(); return; }
+        if (breakAt >= 0 && !breakAt--) { s.write(body.left(body.size() / 2)); s.disconnectFromHost(); return; }
         const bool cut = f.stopAfter >= 0 && f.stopAfter < body.size();
         s.write(cut ? body.left(f.stopAfter) : body);
         if (!cut || !f.hang) s.disconnectFromHost();
@@ -119,20 +129,20 @@ static void single(const QString &source, const QString &scratch) {
     const auto tell = [&](Downloads::Step s, qint64 done, qint64) { if (steps.empty() || steps.back() != s) steps.push_back(s); if (s == Downloads::Loading) loaded = done; };
     bool stopping = false;
     const auto stop = [&] { return stopping; };
-    const auto run = [&] { steps.clear(); server.asked.clear(); stopping = false; return d.get(maps, ad, tell, stop); };
-    const auto now = [&] { const auto i = readInstalled(maps, "ad"); return i ? ask(maps + "/ad/versions/" + i->version + "/package.mbtiles", "SELECT value FROM metadata WHERE name = 'version'") : QByteArray("none"); };
+    const auto run = [&] { steps.clear(); server.asked.clear(); stopping = false; return d.get(maps, ad, OM_KIND_MAP, tell, stop); };
+    const auto now = [&] { const auto i = readInstalled(maps, "ad", OM_KIND_MAP); return i ? ask(maps + "/ad/versions/" + i->version + "/package.mbtiles", "SELECT value FROM metadata WHERE name = 'version'") : QByteArray("none"); };
     const auto clean = [&] { return !QFile::exists(staging + "/package.part") && !QFile::exists(staging + "/download.json"); };
 
     // A server that breaks off, and then does so again after the rest was asked for
     f.stopAfter = 300'000;
     Outcome o = run();
     expect(o.trouble == Trouble::Network && server.count("GET") == 3 && server.asked[3] == "GET " + path + " bytes=300000-" && now() == "none", "a connection that breaks is taken up again, but not for ever");
-    expect(readBegun(maps, "ad").here == 900'000 && readBegun(maps, "ad").all == first.size(), "and what came is kept");
+    expect(readBegun(maps, "ad", OM_KIND_MAP).here == 900'000 && readBegun(maps, "ad", OM_KIND_MAP).all == first.size(), "and what came is kept");
     f.stopAfter = -1;
     o = run();
     expect(o.trouble == Trouble::None && !o.same && server.count("GET") == 1 && server.asked[1].endsWith("bytes=900000-") && now() == "1" && clean(), "the rest, and it is a map");
     expect(steps == std::vector{Downloads::Asking, Downloads::Loading, Downloads::Checking, Downloads::Indexing}, "says what it is doing");
-    const auto one = readInstalled(maps, "ad");
+    const auto one = readInstalled(maps, "ad", OM_KIND_MAP);
     const QString in = one ? maps + "/ad/versions/" + one->version : QString();
     expect(get(in + "/package.mbtiles") == first && one->source.etag == f.etag && one->source.modified == f.modified && one->source.length == first.size() && one->source.date() == QDate(2026, 12, 12), "the very file, and where it is from");
     const QByteArray record = get(in + "/record.json"), sum = QCryptographicHash::hash(first, QCryptographicHash::Sha256).toHex();
@@ -159,29 +169,29 @@ static void single(const QString &source, const QString &scratch) {
     }
     f.status = 200;
     om_lock *lock = nullptr;
-    expect(om_lock_region(maps.toUtf8().constData(), "ad", &lock) == OM_OK && run().trouble == Trouble::Busy && server.asked.empty(), "not while another program does it");
+    expect(om_lock_region(maps.toUtf8().constData(), "ad", OM_KIND_MAP, &lock) == OM_OK && run().trouble == Trouble::Busy && server.asked.empty(), "not while another program does it");
     om_unlock_region(lock);
-    expect(Downloads({.server = server.address(), .spare = qint64(1) << 60}).get(maps, ad, tell, stop).trouble == Trouble::Space && !QFile::exists(staging + "/package.part"), "not without room for it");
+    expect(Downloads({.server = server.address(), .spare = qint64(1) << 60}).get(maps, ad, OM_KIND_MAP, tell, stop).trouble == Trouble::Space && !QFile::exists(staging + "/package.part"), "not without room for it");
 
     f.stopAfter = 400'000;
     f.hang = true;
     server.asked.clear();
     stopping = false;
     loaded = 0;
-    o = d.get(maps, ad, tell, [&] { return loaded == 400'000; });
-    expect(o.trouble == Trouble::Stopped && server.count("GET") == 1 && readBegun(maps, "ad").here == 400'000 && now() == "1", "stopped, and what came is kept");
+    o = d.get(maps, ad, OM_KIND_MAP, tell, [&] { return loaded == 400'000; });
+    expect(o.trouble == Trouble::Stopped && server.count("GET") == 1 && readBegun(maps, "ad", OM_KIND_MAP).here == 400'000 && now() == "1", "stopped, and what came is kept");
     f.stopAfter = 0;
     QElapsedTimer t;
     t.start();
-    expect(run().trouble == Trouble::Network && t.elapsed() < 15'000 && readBegun(maps, "ad").here == 400'000, "a server that falls silent is left");
+    expect(run().trouble == Trouble::Network && t.elapsed() < 15'000 && readBegun(maps, "ad", OM_KIND_MAP).here == 400'000, "a server that falls silent is left");
     // Meanwhile there is a third: nothing of the second is used for it.
     f = {.body = third, .etag = "\"three\"", .modified = "Tue, 15 Dec 2026 04:08:42 GMT"};
     f.stopAfter = 500'000;
     f.hang = true;
     loaded = 0;
     server.asked.clear();
-    d.get(maps, ad, tell, [&] { return loaded == 500'000; });
-    expect(server.count("GET") == 1 && server.asked[1] == "GET " + path && readBegun(maps, "ad").here == 500'000, "another file starts at its beginning");
+    d.get(maps, ad, OM_KIND_MAP, tell, [&] { return loaded == 500'000; });
+    expect(server.count("GET") == 1 && server.asked[1] == "GET " + path && readBegun(maps, "ad", OM_KIND_MAP).here == 500'000, "another file starts at its beginning");
     f.stopAfter = -1;
     f.wrongRange = true;
     o = run();
@@ -189,10 +199,10 @@ static void single(const QString &source, const QString &scratch) {
     f.wrongRange = false;
 
     // Two versions, of which the first is open
-    expect(versions(maps, "ad").size() == 2 && om_tidy_region(maps.toUtf8().constData(), "ad") == 1 && QFile::exists(in + "/package.mbtiles") && now() == "3", "a map that is open stays");
+    expect(versions(maps, "ad").size() == 2 && om_tidy_region(maps.toUtf8().constData(), "ad", OM_KIND_MAP) == 1 && QFile::exists(in + "/package.mbtiles") && now() == "3", "a map that is open stays");
     om_close(map);
     QDir().mkpath(maps + "/ad/versions/my own things");
-    expect(om_tidy_region(maps.toUtf8().constData(), "ad") == 0 && versions(maps, "ad").size() == 2 && !QFile::exists(in) && now() == "3", "then it goes, and nothing else does");
+    expect(om_tidy_region(maps.toUtf8().constData(), "ad", OM_KIND_MAP) == 0 && versions(maps, "ad").size() == 2 && !QFile::exists(in) && now() == "3", "then it goes, and nothing else does");
     QDir().rmdir(maps + "/ad/versions/my own things");
 
     // Files that are no map of Andorra
@@ -217,7 +227,7 @@ static void single(const QString &source, const QString &scratch) {
     f = {.moved = server.address().toUtf8() + "/elsewhere", .status = 302};
     o = run();
     expect(o.trouble == Trouble::None && now() == "5" && server.count("GET /elsewhere") == 1, "a file that is elsewhere");
-    expect(!put(maps + "/file", "x") || d.get(maps + "/file", ad, tell, stop).trouble == Trouble::Disk, "a folder that cannot be written to");
+    expect(!put(maps + "/file", "x") || d.get(maps + "/file", ad, OM_KIND_MAP, tell, stop).trouble == Trouble::Disk, "a folder that cannot be written to");
 }
 
 static void several(const QString &source, const QString &scratch) {
@@ -235,13 +245,13 @@ static void several(const QString &source, const QString &scratch) {
     const auto idle = [&] { return m.ready() && !m.busy(); };
     m.use({});
     until(idle, "a folder that is not there yet");
-    expect(m.folder() == maps && m.reachable() && m.free() > 0 && m.here() == 0 && m.canGet(row("ad")), "maps can go there");
+    expect(m.folder() == maps && m.reachable() && m.free() > 0 && m.here(OM_KIND_MAP) == 0 && m.canGet(row("ad")), "maps can go there");
     server.files[path("ad")] = {.body = package(source, scratch, "1")};
     m.get({row("ad"), row("mc"), row("ad")});
     expect(m.loading() && state("mc") == "Waiting" && m.doing().contains("1 more waiting"), "one after the other");
     until(idle, "both were tried");
-    expect(installed == QStringList{"ad"} && m.here() == 1 && state("ad") == "Up to date" && state("mc") == "Geofabrik no longer has this map" && !m.canGet(row("ad")) && m.canGet(row("mc")), "one is here, one is not to be had");
-    expect(m.doing().contains("Monaco") && m.doing().contains("1 map is up to date"), "and it says so");
+    expect(installed == QStringList{"ad"} && m.here(OM_KIND_MAP) == 1 && state("ad") == "Up to date" && state("mc") == "Geofabrik does not have it" && !m.canGet(row("ad")) && m.canGet(row("mc")), "one is here, one is not to be had");
+    expect(m.doing().contains("Monaco") && m.doing().contains("1 file is up to date"), "and it says so");
     expect(m.index(row("ad"), MapsModel::Here).data().toString() == "Yes, of " + QLocale().toString(QDate(2026, 12, 12), "MMM d, yyyy"), "of what day it is");
 
     // A newer one
@@ -249,10 +259,10 @@ static void several(const QString &source, const QString &scratch) {
     server.asked.clear();
     m.check();
     until(idle, "asked");
-    expect(m.newer() == 1 && server.asked.size() == 1 && server.count("HEAD") == 1 && state("ad").startsWith("Newer map of") && m.doing().contains("newer version of 1 map"), "only what is here is asked about");
+    expect(m.newer(OM_KIND_MAP) == 1 && server.asked.size() == 1 && server.count("HEAD") == 1 && state("ad").startsWith("Newer version of") && m.doing().contains("Newer versions: Maps 1 ("), "only what is here is asked about");
     m.get({row("ad")});
     until(idle, "updated");
-    expect(m.newer() == 0 && m.old() == QStringList{"ad"} && versions(maps, "ad").size() == 2, "the map before is noted");
+    expect(m.newer(OM_KIND_MAP) == 0 && m.old() == QStringList{"ad"} && versions(maps, "ad").size() == 2, "the map before is noted");
     m.tidy();
     until([&] { return m.old().isEmpty(); }, "and removed");
     expect(versions(maps, "ad").size() == 1, "there is one again");
@@ -265,9 +275,9 @@ static void several(const QString &source, const QString &scratch) {
     expect(server.asked.size() == 1 && state("mc").contains("refuses") && state("li").isEmpty() && m.doing().contains("Geofabrik refuses this computer"), "refused, and the others are not tried");
     m.check();
     until(idle, "asked again");
-    expect(m.newer() == 0 && m.doing().contains("Geofabrik refuses to answer this computer, so 1 map could not be checked"), "says that it could not find out");
-    std::vector<om_offer> many;
-    for (int i = 0; i < om_offer_count(); ++i) many.push_back(om_offer_at(i));
+    expect(m.newer(OM_KIND_MAP) == 0 && m.doing().contains("Geofabrik refuses to answer this computer, so 1 file could not be checked"), "says that it could not find out");
+    std::vector<Wanted> many;
+    for (int i = 0; i < om_offer_count(); ++i) many.push_back({om_offer_at(i), OM_KIND_MAP, {}, {}});
     server.asked.clear();
     int refused = 0;
     Downloads({.server = server.address()}).look(many, [&](size_t, const Outcome &o) { refused += o.trouble == Trouble::Refused; }, [] { return false; });
@@ -280,7 +290,7 @@ static void several(const QString &source, const QString &scratch) {
     until([&] { return state("ad").startsWith("Downloading, "); }, "under way");
     m.stop();
     until(idle, "stopped");
-    expect(state("li").isEmpty() && state("ad").startsWith("Stopped") && m.here() == 1, "nothing is waiting, and the map before is there");
+    expect(state("li").isEmpty() && state("ad").startsWith("Stopped") && m.here(OM_KIND_MAP) == 1, "nothing is waiting, and the map before is there");
     {
         MapsModel other(maps, {}, {.server = server.address()});
         other.use({});
@@ -289,7 +299,287 @@ static void several(const QString &source, const QString &scratch) {
         other.get({row("ad")});
         until([&] { return other.loading() && other.permille() > 0; }, "goes on");
     }
-    expect(readBegun(maps, "ad").here > 0, "closed in the middle, and the beginning is kept");
+    expect(readBegun(maps, "ad", OM_KIND_MAP).here > 0, "closed in the middle, and the beginning is kept");
+}
+
+
+// ---- What goes with a map ----
+static om_offer offerOf(const char *id) { int i = 0; while (i < om_offer_count() && qstrcmp(om_offer_at(i).id, id)) ++i; return om_offer_at(i); }
+static QString inside(const QString &folder) { return QDir(folder + "/versions").entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot).at(0).filePath(); }
+static QByteArray made(const QString &file, const QByteArray &sql) {
+    QFile::remove(file);
+    sqlite3 *db = nullptr;
+    char *trouble = nullptr;
+    sqlite3_open(file.toUtf8().constData(), &db);
+    expect(sqlite3_exec(db, sql.constData(), nullptr, nullptr, &trouble) == SQLITE_OK, trouble ? trouble : "a file for the test");
+    sqlite3_close(db);
+    return get(file);
+}
+static QByteArray hex(const QByteArray &data) { return QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex(); }
+static const char *const bounds = "-109.0631,36.98943,-102.0355,41.00388";
+
+static QByteArray lands(const QString &source, const QString &scratch, const QByteArray &version, const QByteArray &more = {}) {
+    return made(scratch + "/lands.mbtiles", "ATTACH '" + inside(source + "/tests/maps/us-co/overlays").toUtf8() + "/overlays.mbtiles' AS a; CREATE TABLE metadata (name TEXT, value TEXT);"
+        "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB); INSERT INTO tiles SELECT * FROM a.tiles; INSERT INTO tiles SELECT 13, tile_column * 2, tile_row * 2, tile_data FROM a.tiles WHERE zoom_level = 12;"
+        "INSERT INTO metadata VALUES ('name', 'Lands'), ('format', 'pbf'), ('minzoom', '5'), ('maxzoom', '14'), ('version', '" + version + "'), ('bounds', '" + bounds + "'), ('offline-us-maps:flood_product', 'NFHL_08'),"
+        "('json', '{\"vector_layers\": [{\"id\": \"flood_zones\"}, {\"id\": \"public_lands\"}, {\"id\": \"public_land_labels\"}]}'); DETACH a; " + more);
+}
+static QByteArray places(const QString &source, const QString &scratch, const QByteArray &time, const QByteArray &region = "us-co", const QByteArray &more = {}) {
+    const QByteArray record = R"({"schema":1,"region_id":")" + region + R"(","source":{"url":"https://example.org/x.osm.pbf","etag":null,"last_modified":null},"byte_length":388468306,"sha256":"00","data_timestamp":")" + time +
+        R"(","downloaded_at":"2026-01-01T00:00:00Z","built_at":"2026-01-01T00:00:00Z","stats":{"addresses":12},"attribution":"OpenStreetMap","license":"ODbL-1.0","extract_version":2,"bbox":{"west":-109.0631,"south":36.56774,"east":-100.4637,"north":41.00403},"prepared":null})";
+    const QString file = scratch + "/places.sqlite";
+    QFile::remove(file);
+    QFile::copy(inside(source + "/tests/maps/us-co/extras") + "/extras.sqlite", file);
+    QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner);
+    sqlite3 *db = nullptr;
+    char *trouble = nullptr;
+    sqlite3_open(file.toUtf8().constData(), &db);
+    const QByteArray sql = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('extras_schema', '2'), ('record', '" + record + "'); CREATE TABLE stations (json TEXT NOT NULL);"
+        "CREATE TABLE towns (name TEXT NOT NULL, lon REAL NOT NULL, lat REAL NOT NULL); INSERT INTO towns VALUES ('Boulder', -105.28, 40.01);" + more;
+    expect(sqlite3_exec(db, sql.constData(), nullptr, nullptr, &trouble) == SQLITE_OK, trouble ? trouble : "places for the test");
+    sqlite3_close(db);
+    return get(file);
+}
+static QByteArray listOf(const QByteArray &file, const QByteArray &time) {
+    return R"({"schema":1,"generated_at":"2026-12-01T00:00:00Z","extras":{"us-co":{"file":"us-co-extras.sqlite","bytes":)" + QByteArray::number(file.size()) + R"(,"sha256":")" + hex(file) + R"(","data_timestamp":")" + time + R"(","extras_schema":2,"extract_version":2}}})";
+}
+
+// The numbers along the curve, the slow way: each quarter is walked like the whole, turned
+static uint64_t numberOf(int z, uint32_t x, uint32_t y) {
+    uint64_t before = 0, d = 0;
+    for (int i = 0; i < z; ++i) before += uint64_t(1) << (2 * i);
+    for (int k = z - 1; k >= 0; --k) {
+        const uint32_t half = 1u << k, right = x >= half, low = y >= half;
+        d = d * 4 + (right ? low ? 2 : 3 : low ? 1 : 0);
+        x &= half - 1;
+        y &= half - 1;
+        if (!low) { if (right) { x = half - 1 - x; y = half - 1 - y; } std::swap(x, y); }
+    }
+    return before + d;
+}
+struct Part { uint64_t id, from; uint32_t length, run; };
+static QByteArray directoryOf(const std::vector<Part> &all, bool packed) {
+    QByteArray out;
+    const auto number = [&](uint64_t v) { while (v > 127) { out += char(v & 127 | 128); v >>= 7; } out += char(v); };
+    number(all.size());
+    uint64_t last = 0;
+    for (const Part &p : all) { number(p.id - last); last = p.id; }
+    for (const Part &p : all) number(p.run);
+    for (const Part &p : all) number(p.length);
+    for (size_t i = 0; i < all.size(); ++i) number(i && all[i].from == all[i - 1].from + all[i - 1].length ? 0 : all[i].from + 1);
+    if (!packed) return out;
+    uint32_t crc = ~0u;
+    for (char c : out) { crc ^= uint8_t(c); for (int k = 0; k < 8; ++k) crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0); }
+    crc = ~crc;
+    const uint32_t size = uint32_t(out.size());
+    return QByteArray("\x1f\x8b\x08\0\0\0\0\0\0\0", 10) + qCompress(out).mid(6).chopped(4) + QByteArray(reinterpret_cast<const char *>(&crc), 4) + QByteArray(reinterpret_cast<const char *>(&size), 4);
+}
+// An archive of the world: the heights at Boulder, some sea that is used many times, and gaps so that it takes several requests
+static QByteArray world(const QString &source, bool packed, const QByteArray &gap, int *pictures) {
+    sqlite3 *db = nullptr;
+    sqlite3_stmt *q = nullptr;
+    std::map<uint64_t, QByteArray> tiles;
+    sqlite3_open_v2((inside(source + "/tests/maps/us-co/terrain") + "/terrain.mbtiles").toUtf8().constData(), &db, SQLITE_OPEN_READONLY, nullptr);
+    sqlite3_prepare_v2(db, "SELECT zoom_level, tile_column, tile_row, tile_data FROM tiles", -1, &q, nullptr);
+    QByteArray any;
+    while (sqlite3_step(q) == SQLITE_ROW) {
+        const int z = sqlite3_column_int(q, 0);
+        any = QByteArray(static_cast<const char *>(sqlite3_column_blob(q, 3)), sqlite3_column_bytes(q, 3));
+        tiles[numberOf(z, uint32_t(sqlite3_column_int(q, 1)), (1u << z) - 1 - uint32_t(sqlite3_column_int(q, 2)))] = any;
+    }
+    sqlite3_finalize(q);
+    sqlite3_close(db);
+    *pictures = int(tiles.size()) + 1;
+    const om_point a = om_from_degrees(-108, 39);
+    const uint64_t sea = numberOf(8, uint32_t(a.x * 256), uint32_t(a.y * 256));
+    QByteArray data = any;
+    std::vector<Part> first{{sea, 0, uint32_t(any.size()), 1}}, second;
+    for (const auto &[id, picture] : tiles) {
+        data += gap;
+        (id < numberOf(11, 0, 0) ? first : second).push_back({id, uint64_t(data.size()), uint32_t(picture.size()), 1});
+        data += picture;
+    }
+    const QByteArray leaf = directoryOf(second, packed);
+    first.push_back({second[0].id, 0, uint32_t(leaf.size()), 0});
+    const QByteArray root = directoryOf(first, packed);
+    QByteArray head(127, 0);
+    const auto set = [&](int at, uint64_t v) { memcpy(head.data() + at, &v, 8); };
+    memcpy(head.data(), "PMTiles\x03", 8);
+    set(8, 127); set(16, uint64_t(root.size())); set(40, uint64_t(127 + root.size())); set(48, uint64_t(leaf.size())); set(56, uint64_t(127 + root.size() + leaf.size())); set(64, uint64_t(data.size()));
+    head[97] = packed ? 2 : 1; head[98] = 1; head[99] = 4; head[100] = 0; head[101] = 14;
+    return head + root + leaf + data;
+}
+
+static void rest(const QString &source, const QString &scratch) {
+    const QString maps = scratch + "/rest";
+    const om_offer co = offerOf("us-co");
+    Server server;
+    const Downloads d({.server = server.address(), .patience = 1500});
+    std::vector<Downloads::Step> steps;
+    qint64 loaded = 0, whole = 0;
+    const auto tell = [&](Downloads::Step s, qint64 done, qint64 all) { if (steps.empty() || steps.back() != s) steps.push_back(s); if (s == Downloads::Loading) { loaded = done; whole = all; } };
+    const auto go = [] { return false; };
+    const auto run = [&](om_kind kind) { steps.clear(); server.asked.clear(); return d.get(maps, co, kind, tell, go); };
+    const auto at = [&](om_kind kind) { return Downloads::home(co, kind).path().toUtf8(); };
+    const auto folder = [&](const char *part) { return maps + "/us-co/" + part; };
+    const auto tidy = [&](om_kind kind) { return om_tidy_region(maps.toUtf8().constData(), "us-co", kind); };
+
+    // Its map, as if it had been downloaded
+    expect(run(OM_KIND_TERRAIN).trouble == Trouble::NoMap && server.asked.empty(), "terrain needs a map");
+    const QString map = inside(source + "/tests/maps/us-co");
+    const QString version = QFileInfo(map).fileName();
+    QDir().mkpath(folder("versions/") + version);
+    for (const char *f : {"/package.mbtiles", "/search.sqlite", "/record.json"}) QFile::copy(map + f, folder("versions/") + version + f);
+    put(folder("active.json"), "{\"schema\":1,\"version\":\"" + version.toUtf8() + "\"}");
+    const auto area = readInstalled(maps, "us-co", OM_KIND_MAP);
+    expect(area && area->area && (*area->area)[0] == -109.0631, "where the map goes");
+
+    // Flood zones and lands
+    Served &l = server.files[at(OM_KIND_LANDS)];
+    l.body = lands(source, scratch, "1");
+    expect(at(OM_KIND_LANDS) == "/ianrastall/offline-maps/releases/download/overlays/us-co-overlays.mbtiles" && run(OM_KIND_LANDS).trouble == Trouble::None, "flood zones and lands");
+    auto here = readInstalled(maps, "us-co", OM_KIND_LANDS);
+    const QByteArray landsRecord = here ? get(inside(folder("overlays")) + "/record.json") : QByteArray();
+    expect(here && here->version.endsWith(hex(l.body).left(12)) && landsRecord.contains("\"flood_product\": \"NFHL_08\"") && landsRecord.contains("\"west\": -109.0631") && QJsonDocument::fromJson(landsRecord).isObject(), "and their record");
+    expect(run(OM_KIND_LANDS).same, "nothing newer");
+    l = {.body = package(source, scratch, "1"), .etag = "\"map\"", .modified = "Mon, 14 Dec 2026 04:08:42 GMT"};
+    expect(run(OM_KIND_LANDS).trouble == Trouble::Damaged && readInstalled(maps, "us-co", OM_KIND_LANDS)->version == here->version, "a map is not lands");
+    l = {.body = lands(source, scratch, "1", "UPDATE metadata SET value = '10,40,11,41' WHERE name = 'bounds';"), .etag = "\"far\"", .modified = "Mon, 14 Dec 2026 04:08:42 GMT"};
+    expect(run(OM_KIND_LANDS).trouble == Trouble::Damaged, "nor are those of elsewhere");
+    l = {.body = lands(source, scratch, "2"), .etag = "\"two\"", .modified = "Mon, 14 Dec 2026 04:08:42 GMT"};
+    {
+        // Meanwhile a virus scanner looks at a file that is to be removed, and lets go of it a little later.
+        const QString part = folder("overlays/staging/package.part"), note = folder("overlays/staging/download.json");
+        std::jthread scanner;
+        const Outcome looked = d.get(maps, co, OM_KIND_LANDS, [&](Downloads::Step step, qint64, qint64) {
+            if (step != Downloads::Checking || scanner.joinable()) return;
+            const HANDLE held = CreateFileW(reinterpret_cast<const wchar_t *>(note.utf16()), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+            expect(held != INVALID_HANDLE_VALUE, "the scanner has it");
+            scanner = std::jthread([held, part] { for (int i = 0; i < 1000 && QFile::exists(part); ++i) QThread::msleep(5); QThread::msleep(150); CloseHandle(held); });
+        }, go);
+        expect(looked.trouble == Trouble::None && scanner.joinable() && !QFile::exists(note), "what is left over is removed even if a scanner has it open");
+    }
+    expect(tidy(OM_KIND_LANDS) == 0 && QDir(folder("overlays/versions")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() == 1, "newer ones take their place");
+
+    // Addresses and places
+    const QByteArray listed = "/ianrastall/offline-maps/releases/download/extras/manifest.json", early = "2026-11-14T21:20:41Z", late = "2026-12-20T21:20:41Z";
+    Served &p = server.files[at(OM_KIND_PLACES)], &list = server.files[listed];
+    p.body = places(source, scratch, early);
+    list = {.body = "<html>Sorry</html>"};
+    expect(run(OM_KIND_PLACES).trouble == Trouble::Damaged && server.asked.size() == 1, "a list that is none");
+    list.body = listOf(p.body, early);
+    p.stopAfter = p.body.size() / 5;
+    expect(run(OM_KIND_PLACES).trouble == Trouble::Network && !readInstalled(maps, "us-co", OM_KIND_PLACES), "a part of the places");
+    p.stopAfter = -1;
+    expect(run(OM_KIND_PLACES).trouble == Trouble::None && server.asked.back().contains("bytes="), "and the rest");
+    here = readInstalled(maps, "us-co", OM_KIND_PLACES);
+    const QJsonObject record = QJsonDocument::fromJson(get(inside(folder("extras")) + "/record.json")).object();
+    expect(here && here->sum == hex(p.body) && here->time == early && here->source.date() == QDate(2026, 11, 14) && record["region_id"] == "us-co" && record["prepared"].toObject()["byte_length"].toInteger() == p.body.size() && record["byte_length"].toInteger() == 388468306 &&
+        record["prepared"].toObject()["url"].toString().startsWith("https://github.com/") && record["downloaded_at"].toString() > "2026-06", "their record");
+    expect(run(OM_KIND_PLACES).same && server.asked.size() == 1, "the list says that there is nothing newer");
+    const auto offer = [&](const QByteArray &body, const QByteArray &time) { p.body = body; p.etag = "\"" + hex(body).left(8) + "\""; list.body = listOf(body, time); };
+    offer(places(source, scratch, "2026-10-01T00:00:00Z"), "2026-10-01T00:00:00Z");
+    expect(run(OM_KIND_PLACES).same, "nor older data");
+    offer(places(source, scratch, late, "us-wy"), late);
+    expect(run(OM_KIND_PLACES).trouble == Trouble::Damaged, "places of elsewhere");
+    offer(places(source, scratch, late, "us-co", "DELETE FROM towns;"), late);
+    expect(run(OM_KIND_PLACES).trouble == Trouble::Damaged, "addresses without towns");
+    offer(places(source, scratch, late), late);
+    p.body[p.body.size() / 2] = char(p.body[p.body.size() / 2] ^ 1);
+    expect(run(OM_KIND_PLACES).trouble == Trouble::Damaged && readInstalled(maps, "us-co", OM_KIND_PLACES)->time == early, "a single wrong bit");
+    p.body += "x";
+    expect(run(OM_KIND_PLACES).trouble == Trouble::Changed, "a file that is not the one in the list");
+    offer(places(source, scratch, late), late);
+    expect(run(OM_KIND_PLACES).trouble == Trouble::None && readInstalled(maps, "us-co", OM_KIND_PLACES)->time == late && tidy(OM_KIND_PLACES) == 0, "newer places");
+
+    // Terrain
+    int pictures = 0;
+    const QByteArray gap(700'000, 'x');
+    Served &w = server.files[at(OM_KIND_TERRAIN)];
+    w.body = world(source, true, gap, &pictures);
+    server.breakAt = 5;
+    Outcome o = run(OM_KIND_TERRAIN);
+    expect(o.trouble == Trouble::None && server.count("HEAD") == 1 && server.count("GET") == 3 + pictures + 1, "terrain, with a part that had to be asked for again");
+    here = readInstalled(maps, "us-co", OM_KIND_TERRAIN);
+    const QString ground = here ? inside(folder("terrain")) : QString(), theirs = inside(source + "/tests/maps/us-co/terrain") + "/terrain.mbtiles";
+    expect(ask(ground + "/terrain.mbtiles", "SELECT COUNT(*) FROM tiles").toInt() == pictures && ask(ground + "/terrain.mbtiles", "SELECT value FROM metadata WHERE name = 'attribution'").contains("U.S. Geological Survey"), "all its squares, and whose they are");
+    {
+        sqlite3 *db = nullptr;
+        sqlite3_open_v2((ground + "/terrain.mbtiles").toUtf8().constData(), &db, SQLITE_OPEN_READONLY, nullptr);
+        sqlite3_exec(db, ("ATTACH '" + theirs.toUtf8() + "' AS a").constData(), nullptr, nullptr, nullptr);
+        sqlite3_stmt *q = nullptr;
+        expect(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM a.tiles x JOIN main.tiles y USING (zoom_level, tile_column, tile_row) WHERE x.tile_data = y.tile_data", -1, &q, nullptr) == SQLITE_OK && sqlite3_step(q) == SQLITE_ROW && sqlite3_column_int(q, 0) == pictures - 1, "each in its place");
+        sqlite3_finalize(q);
+        sqlite3_close(db);
+    }
+    const QJsonObject heights = QJsonDocument::fromJson(get(ground + "/record.json")).object();
+    expect(heights["tiles"].toInt() == pictures && heights["max_zoom"].toInt() == 12 && heights["archive_length"].toInteger() == w.body.size() && heights["bounds"].toObject()["east"].toDouble() == -102.0355 && heights["attribution"].toString().startsWith("Terrain: Mapterhorn"), "the record of terrain");
+    expect(run(OM_KIND_TERRAIN).same && server.asked.size() == 1, "nothing newer of terrain");
+
+    w = {.body = world(source, false, gap, &pictures), .etag = "\"new\"", .modified = "Mon, 14 Dec 2026 04:08:42 GMT"};
+    loaded = 0;
+    server.asked.clear();
+    o = d.get(maps, co, OM_KIND_TERRAIN, tell, [&] { return loaded > 0 && loaded < whole && server.count("GET") >= 5; });
+    expect(o.trouble == Trouble::Stopped && readBegun(maps, "us-co", OM_KIND_TERRAIN).here > 0 && readInstalled(maps, "us-co", OM_KIND_TERRAIN)->version == here->version, "terrain is stopped");
+    const int before = server.count("GET");
+    expect(run(OM_KIND_TERRAIN).trouble == Trouble::None && server.count("GET") < 3 + pictures && before + server.count("GET") <= 2 * 3 + pictures + 1 && readInstalled(maps, "us-co", OM_KIND_TERRAIN)->version != here->version && !readBegun(maps, "us-co", OM_KIND_TERRAIN).here, "and goes on from there");
+    expect(tidy(OM_KIND_TERRAIN) == 0, "one terrain is left");
+    here = readInstalled(maps, "us-co", OM_KIND_TERRAIN);
+    const auto fails = [&](Trouble t, const char *what) { const Trouble got = run(OM_KIND_TERRAIN).trouble; expect(got == t && readInstalled(maps, "us-co", OM_KIND_TERRAIN)->version == here->version, what); if (got != t) fprintf(stderr, "  %d\n", int(got)); };
+    w.etag = "\"3\"";
+    w.ranges = false;
+    fails(Trouble::Changed, "a server that would send the whole world");
+    w.ranges = true;
+    w.wrongRange = true;
+    fails(Trouble::Changed, "another part than was asked for");
+    w.wrongRange = false;
+    w.status = 403;
+    fails(Trouble::Refused, "refused terrain");
+    w.status = 200;
+    const QByteArray good = w.body;
+    w.body = "PMTiles" + QByteArray(300, 'y');
+    fails(Trouble::Damaged, "no archive");
+    w.body = good;
+    for (int i = 127; i < 160; ++i) w.body[i] = '\xff';
+    fails(Trouble::Damaged, "a damaged directory");
+    w.body = good;
+    w.body.replace("RIFF", "RAFF");
+    fails(Trouble::Damaged, "no pictures");
+    w.body = good;
+    expect(Downloads({.server = server.address(), .spare = qint64(1) << 60}).get(maps, co, OM_KIND_TERRAIN, tell, go).trouble == Trouble::Space, "no room for terrain");
+
+    // Opened together, and drawn
+    om_map *all = nullptr;
+    std::vector<uint32_t> square(256 * 256), plain(256 * 256);
+    expect(om_open((source + "/content/world-overview.mbtiles").toUtf8().constData(), maps.toUtf8().constData(), &all) == OM_OK, "all of it can be opened");
+    const om_point town = om_from_degrees(-105.29, 40.013);
+    const int x = int(town.x * 4096), y = int(town.y * 4096);
+    expect(om_draw(all, {12, x, y, 256, 12, 1, OM_SHOW_SHADING}, square.data(), 256, nullptr, nullptr) == OM_OK && om_draw(all, {12, x, y, 256, 12, 1, 0}, plain.data(), 256, nullptr, nullptr) == OM_OK && square != plain, "hills are shaded");
+    om_close(all);
+
+    // The same through the list
+    server.files[listed] = {.body = listOf(places(source, scratch, "2026-12-29T00:00:00Z"), "2026-12-29T00:00:00Z")};
+    server.asked.clear();
+    MapsModel m(maps, {}, {.server = server.address()});
+    const auto until = [&](auto done, const char *what) { QElapsedTimer t; t.start(); while (!done() && t.elapsed() < 20'000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20); expect(done(), what); };
+    const auto idle = [&] { return m.ready() && !m.busy(); };
+    const auto row = [&](const QString &name, om_kind kind) { for (int i = 0; i < m.rowCount(); ++i) if (m.index(i, 0).data() == name && m.index(i, 0).data(MapsModel::KindRole).toInt() == kind) return i; return -1; };
+    m.use({});
+    until(idle, "looked through");
+    for (int k = 0; k < OM_KINDS; ++k) expect(m.here(om_kind(k)) == 1, "one of each kind");
+    expect(m.all(OM_KIND_LANDS) == 52 && m.all(OM_KIND_TERRAIN) == 540 && row("Andorra", OM_KIND_LANDS) == -1, "lands are in the United States only");
+    const int hills = row("United States: Colorado", OM_KIND_TERRAIN), away = row("Andorra", OM_KIND_TERRAIN);
+    expect(!m.canGet(away) && m.index(away, MapsModel::State).data() == "Get its map first" && m.canGet(hills), "first the map");
+    m.check();
+    until(idle, "asked about all kinds");
+    expect(server.asked.size() == 4 && m.newer(OM_KIND_PLACES) == 1 && m.newer(OM_KIND_TERRAIN) == 1 && m.newer(OM_KIND_LANDS) == 0 && m.doing().contains("Addresses and Places 1, Terrain 1 ("), "what is newer");
+    m.get({hills});
+    expect(m.doing().contains("Colorado (terrain)"), "says what it gets");
+    until(idle, "terrain through the list");
+    expect(m.newer(OM_KIND_TERRAIN) == 0 && m.old() == QStringList{"us-co/terrain"}, "what was replaced is noted");
+    m.tidy();
+    until([&] { return m.old().isEmpty(); }, "and removed");
+    expect(QDir(folder("terrain/versions")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() == 1 && m.here(OM_KIND_MAP) == 1, "only that");
 }
 
 int main(int argc, char **argv) {
@@ -299,16 +589,30 @@ int main(int argc, char **argv) {
     QElapsedTimer t;
     t.start();
     if (app.arguments().value(2) == "--ask") {           // by hand: asks the real servers about some maps, and downloads nothing
-        std::vector<om_offer> some;
-        for (int i = 0; i < om_offer_count(); ++i) if (app.arguments().mid(3).contains(om_offer_at(i).id)) some.push_back(om_offer_at(i));
-        Downloads().look(some, [&](size_t i, const Outcome &o) { printf("%s: %d, %lld bytes, %s, %s\n", some[i].id, int(o.trouble), o.remote.length, o.remote.etag.constData(), o.remote.modified.constData()); }, [] { return false; });
+        std::vector<Wanted> some;
+        for (int i = 0; i < om_offer_count(); ++i) if (app.arguments().mid(3).contains(om_offer_at(i).id)) for (int k = 0; k < OM_KINDS; ++k) if (k != OM_KIND_PLACES) some.push_back({om_offer_at(i), om_kind(k), {}, {}});
+        Downloads().look(some, [&](size_t i, const Outcome &o) { printf("%s %s: %d, %lld bytes, %s, %s\n", some[i].offer.id, qPrintable(MapsModel::title(some[i].kind)), int(o.trouble), o.remote.length, o.remote.etag.constData(), o.remote.modified.constData()); }, [] { return false; });
+        return 0;
+    }
+    if (app.arguments().value(2) == "--here") {          // by hand: the same about the terrain, flood zones and lands in a map folder, which is only read
+        std::vector<Wanted> some;
+        for (int i = 0; i < om_offer_count(); ++i) for (om_kind k : {OM_KIND_TERRAIN, OM_KIND_LANDS}) {
+            const om_offer o = om_offer_at(i);
+            const auto here = readInstalled(app.arguments().value(3), o.id, k), map = readInstalled(app.arguments().value(3), o.id, OM_KIND_MAP);
+            if (here) some.push_back({o, k, here, map ? map->area : std::nullopt});
+        }
+        int same[OM_KINDS] = {}, newer[OM_KINDS] = {}, silent[OM_KINDS] = {};
+        Downloads().look(some, [&](size_t i, const Outcome &o) { ++(o.trouble != Trouble::None ? silent : o.same ? same : newer)[some[i].kind]; if (o.trouble == Trouble::None && !o.same) printf("newer: %s %s\n", some[i].offer.id, qPrintable(MapsModel::title(some[i].kind))); }, [] { return false; });
+        for (om_kind k : {OM_KIND_TERRAIN, OM_KIND_LANDS}) printf("%s: %d up to date, %d newer, %d without an answer\n", qPrintable(MapsModel::title(k)), same[k], newer[k], silent[k]);
         return 0;
     }
     expect(dateOf("Sat, 14 Nov 2026 04:08:42 GMT") == QDate(2026, 11, 14) && !dateOf("soon").isValid(), "dates of the web");
     single(source, scratch.path());
     printf("one map: %lld ms\n", t.restart());
     several(source, scratch.path());
-    printf("several: %lld ms\n", t.elapsed());
+    printf("several: %lld ms\n", t.restart());
+    rest(source, scratch.path());
+    printf("what goes with a map: %lld ms\n", t.elapsed());
     printf("%d failures\n", failures);
     return failures != 0;
 }

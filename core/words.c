@@ -201,7 +201,7 @@ void om_category_words(const char *category, char *out, size_t size) {
 int32_t om_offer_count(void) { return sizeof regions / sizeof *regions; }
 om_offer om_offer_at(int32_t i) {
     if (i < 0 || i >= om_offer_count()) return (om_offer){0};
-    return (om_offer){regions[i].id, regions[i].name, regions[i].country, regions[i].continent, regions[i].url, regions[i].bytes, regions[i].outer[0], regions[i].outer[1], regions[i].outer[2], regions[i].outer[3]};
+    return (om_offer){regions[i].id, regions[i].name, regions[i].country, regions[i].continent, regions[i].url, {regions[i].bytes[0], regions[i].bytes[1], regions[i].bytes[2], regions[i].bytes[3]}, regions[i].outer[0], regions[i].outer[1], regions[i].outer[2], regions[i].outer[3]};
 }
 int32_t om_offer_find(const char *id) {
     int32_t low = 0, high = om_offer_count();
@@ -212,9 +212,13 @@ int32_t om_offer_find(const char *id) {
     }
     return -1;
 }
-bool om_offer_fits(int32_t i, const double at[4]) {
+bool om_offer_holds(int32_t i, const double at[4]) {
     const double *o = regions[i].outer;
-    bool ok = o[0] <= at[0] && o[1] <= at[1] && o[2] >= at[2] && o[3] >= at[3];
+    return o[0] <= at[0] && o[1] <= at[1] && o[2] >= at[2] && o[3] >= at[3] && at[0] < at[2] && at[1] < at[3];
+}
+bool om_offer_fits(int32_t i, const double at[4]) {
+    if (i < 0 || i >= om_offer_count()) return false;
+    bool ok = om_offer_holds(i, at);
     for (int32_t k = 0; k < regions[i].count; ++k) ok = ok && at[0] <= regions[i].points[k][0] && regions[i].points[k][0] <= at[2] && at[1] <= regions[i].points[k][1] && regions[i].points[k][1] <= at[3];
     return ok;
 }

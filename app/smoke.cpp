@@ -63,7 +63,11 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
             QElapsedTimer t;
             t.start();
             while (t.elapsed() < 3000) app.processEvents(QEventLoop::AllEvents, 20);
-            list->grab().toImage().save(QDir(pictures).filePath("maps.png"));
+            auto *tabs = list->findChild<QTabBar *>();
+            for (int k = 0; k < tabs->count(); ++k) {
+                tabs->setCurrentIndex(k);
+                list->grab().toImage().save(QDir(pictures).filePath(QString("maps %1.png").arg(k)));
+            }
         }
         else if (v.size() > 3) look(v[3]);
         if (v.size() > 4) key(box, Qt::Key_Return);
@@ -242,7 +246,7 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
         auto button = [&](const QString &start) -> QPushButton * { for (auto *b : list->findChildren<QPushButton *>()) if (b->isVisible() && b->text().remove('&').startsWith(start)) return b; return nullptr; };
         auto says = [&](const QString &text) { for (auto *l : list->findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(text)) return true; return false; };
         auto shot = [&](const QString &name) { app.processEvents(); if (!pictures.isEmpty()) list->grab().toImage().save(QDir(pictures).filePath(name + ".png")); };
-        until([&] { return button("Check for Newer Maps") && button("Check for Newer Maps")->isEnabled(); }, "the maps are looked through");
+        until([&] { return button("Check for Newer Versions") && button("Check for Newer Versions")->isEnabled(); }, "the maps are looked through");
         expect(list->screen()->availableGeometry().contains(list->frameGeometry()), "the list clear of the taskbar");
         expect(table->model()->rowCount() == om_offer_count() && says("3 of 540 maps") && says("free"), "all maps, and which are here");
         expect(button("Download") && !button("Download")->isEnabled(), "nothing chosen, nothing to download");
@@ -259,8 +263,25 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
         shot("maps chosen");
         find->clear();
         table->clearSelection();
-        button("Check for Newer Maps")->click();
-        until([&] { return says("3 maps could not be checked"); }, "no connection, and it says so");
+        auto *tabs = list->findChild<QTabBar *>();
+        expect(tabs && tabs->count() == 4 && tabs->isVisible(), "a tab for each kind");
+        const std::pair<const char *, const char *> kinds[] = {{"maps places", "House numbers"}, {"maps terrain", "Hill shading"}, {"maps lands", "Flood zones"}};
+        for (int k = 1; k < tabs->count(); ++k) {
+            tabs->setCurrentIndex(k);
+            find->setText("colorado");
+            table->selectRow(0);
+            expect(table->model()->rowCount() == 1 && table->model()->index(0, 1).data().toString().startsWith("Yes") && button("Update 1 Region (") && button("Update 1 Region (")->isEnabled(), "Colorado has all of it");
+            find->setText("alabama");
+            table->selectRow(0);
+            expect(table->model()->rowCount() == 1 && table->model()->index(0, 3).data().toString() == "Get its map first" && !button("Download")->isEnabled(), "Alabama needs its map first");
+            find->clear();
+            table->clearSelection();
+            expect(says(kinds[k - 1].second) && says(k == 3 ? "for 1 of 52 regions" : "for 1 of 5"), "what it is, and how many have it");
+            shot(kinds[k - 1].first);
+        }
+        tabs->setCurrentIndex(0);
+        button("Check for Newer Versions")->click();
+        until([&] { return says("6 files could not be checked"); }, "no connection, and it says so");
         shot("maps offline");
         list->close();
     }

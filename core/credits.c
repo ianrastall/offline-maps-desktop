@@ -10,6 +10,15 @@ static void more(char *to, size_t size, const char *before, const char *text) {
     memcpy(to + n, before, b);
     memcpy(to + n + b, text, t + 1);
 }
+void om_terrain_credit(const char *id, char *out, size_t size) {
+    *out = 0;
+    more(out, size, "", "Terrain: Mapterhorn (mapterhorn.com/attribution)");
+    for (size_t i = 0; i < sizeof made_of / sizeof *made_of; ++i) if (!strcmp(made_of[i].region, id)) for (int32_t k = 0; k < made_of[i].many; ++k) {
+        char text[600];
+        snprintf(text, sizeof text, "%s (%s)", sources[made_of[i].which[k]].producer, sources[made_of[i].which[k]].license);
+        more(out, size, k ? "; " : ", from ", text);
+    }
+}
 void om_credits(const om_map *map, om_view v, char *line, size_t line_size, char *full, size_t full_size) {
     if (!map || !line || !full || !line_size || !full_size) return;
     *line = *full = 0;

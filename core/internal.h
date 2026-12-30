@@ -106,7 +106,8 @@ void    om_category_words(const char *category, char *out, size_t size);        
 const char *om_category_said(const char *category);                                /* the same as it is written */
 size_t  om_expand(const char *text, char *out, size_t n, size_t size);             /* adds all words, and the other ways to write them, to n bytes of text */
 int32_t om_offer_find(const char *id);                                             /* or -1 */
-bool    om_offer_fits(int32_t i, const double degrees[4]);                         /* whether a map from west, south to east, north is that of this region */
+bool    om_offer_holds(int32_t i, const double degrees[4]);                        /* whether this lies within the region, generously */
+void    om_terrain_credit(const char *id, char *out, size_t size);                 /* whose heights those of a region are */
 void    om_region_label(const char *id, char *out, size_t size);                   /* "Illinois, USA" */
 
 /* ---- Files ---- */

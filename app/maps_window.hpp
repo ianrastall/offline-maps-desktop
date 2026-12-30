@@ -7,9 +7,10 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QTabBar>
 #include <QTableView>
 
-// Which maps are on this computer, and getting more or newer ones
+// Which maps are on this computer and what goes with them, and getting more or newer ones
 class MapsWindow final : public QDialog {
     Q_OBJECT
 public:
@@ -25,7 +26,9 @@ private:
     void act();
     std::vector<int> chosen() const;                     // what the button would get
     MapsModel &model_;
+    om_kind kind() const { return om_kind(kinds_->currentIndex()); }
     Filter *filter_;
+    QTabBar *kinds_;
     QLabel *where_, *doing_;
     QLineEdit *find_;
     QComboBox *show_;
