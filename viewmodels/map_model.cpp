@@ -34,21 +34,38 @@ MapModel::~MapModel() {
 }
 
 void MapModel::open(const QString &overview, const QString &folder) {
-    const int turn = ++opening_;
     folder_ = folder;
+    overview_ = overview.toUtf8();
+    keep_ = false;
+    load();
+}
+void MapModel::reopen(const om_offer &o) {
+    const om_point a = om_from_degrees(o.west, o.north), b = om_from_degrees(o.east, o.south);
+    const double w = (size_.width() / 2 + margin) / across(), h = (size_.height() / 2 + margin) / across();
+    bool seen = false;
+    for (int turn = -1; turn <= 1; ++turn) seen |= a.x + turn < at_.x + w && b.x + turn > at_.x - w && a.y < at_.y + h && b.y > at_.y - h;
+    keep_ = !seen && ready() && (keep_ || !reopening_);
+    reopening_ = true;
+    load();
+}
+void MapModel::load() {
+    const int turn = ++opening_;
     // Not on the threads that draw: a slow disk would hold them up.
-    namers_.start([this, turn, a = overview.toUtf8(), b = folder.toUtf8()] {
+    namers_.start([this, turn, a = overview_, b = folder_.toUtf8()] {
         om_map *m = nullptr;
         const om_status s = om_open(a.constData(), b.constData(), &m);
         std::shared_ptr<om_map> map(m, om_close);
         QMetaObject::invokeMethod(this, [this, turn, map, s] {
             if (turn != opening_) return;
-            for (auto &[key, flag] : jobs_) *flag = true;
-            jobs_.clear();
-            kept_.clear();
-            names_.clear();
-            named_.zoom = -1;
-            if (naming_) { *naming_ = true; naming_.reset(); }
+            reopening_ = false;
+            if (!keep_ || s != OM_OK) {
+                for (auto &[key, flag] : jobs_) *flag = true;
+                jobs_.clear();
+                kept_.clear();
+                names_.clear();
+                named_.zoom = -1;
+                if (naming_) { *naming_ = true; naming_.reset(); }
+            }
             map_ = s == OM_OK ? map : nullptr;
             failed_ = s != OM_OK;
             refresh();

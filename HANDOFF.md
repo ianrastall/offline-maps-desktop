@@ -1,6 +1,6 @@
 # Handoff
 
-**State** 30 December 2026: version 0.3.0, steps 1 to 4 of [the plan](docs/migration.md) but for a setting for the text size. Committed locally and installed on this computer beside the original; not published. Release and Debug 6/6.
+**State** 30 December 2026: version 0.5.0, steps 1 to 4 of [the plan](docs/migration.md) but for a setting for the text size, and the first part of step 5. It is committed locally and installed on this computer beside the original. Nothing is published. Release and Debug 7/7.
 
 ## How it fits together
 
@@ -8,11 +8,13 @@
 - What is laid on the map: `webp.c` reads the pictures of heights (lossless WebP only), `terrain.c` makes shading and contour lines from them, and flood zones and lands are vector tiles like the map. Places come from `extras.sqlite`. `om_square.show` and `om_view.show` say which layers are wanted. `credits.c` says whom to name for what is in view; its table is made by `tools/credits.py`.
 - `viewmodels/map_model.*` (Qt Core only): the view, drawing in the background, up to 320 MB of finished squares. While something new is drawn, the old squares stay, stretched.
 - `app/`: lettering, mouse and keyboard, the window. It opens inside the free part of the screen, wherever the taskbar is.
+- `pois.c`: which shops, sights and services are drawn, as what, and from how close (its grade). They come from layer `pois` of the tiles, which exists at level 14 only and has no museums or attractions. A feature of it has its symbol + 1 as kind and its grade as level. House numbers there are not names.
 - `app/layers_panel.*`: a box for each layer, its colours and symbols, and "none here" or "zoom in" when nothing of it can be seen.
 - `core/search.c` finds: towns in lists of our own (`%LOCALAPPDATA%\Offline Maps C17\places`, one file per region and version, made by `om_finder_learn` and mapped into memory), everything else in `search.sqlite` and `extras.sqlite`, the nearest regions first and those with a town named in the query before others. It stops when no farther region can have anything better. `words.c` compares names; its tables and the names of regions come from `tools/words.py`.
 - `viewmodels/search_model.*` runs one search at a time and shows the best so far. `viewmodels/places_model.*` holds the one spot that is looked at and what is saved; `app/search_panel.*` shows both.
 - `services/saved_places.*`: `%LOCALAPPDATA%\Offline Maps C17\saved-places.json`, in the format of the original with `taken` added: up to which id the file of the original has been taken over.
 - `installer/`: `build.ps1` builds, tests and makes `OfflineMapsC17Setup.exe`; `test.ps1` tries installing, updating and removing with an identity of its own in a scratch folder. The `AppId` in `OfflineMaps.iss` never changes.
+- Looking after maps, in the folder layout of the original, so that either program can do it: `services/downloads.*` (Qt Network) asks, downloads and resumes; `core/store.c` holds the lock, checks the file, and puts it in its place; `core/index.c` makes `search.sqlite`; `viewmodels/maps_model.*` runs one download at a time, and `app/maps_window.*` shows it. The map before is removed by `om_tidy_region` after the new one was opened; what is still in use is tried again (`replaced` in the settings).
 - `services/original.*` reads the folder, the last view, miles or kilometres and which layers were on from the settings of the installed Offline Maps. Own settings: `%LOCALAPPDATA%\Offline Maps C17\settings.ini`.
 
 ## To know
@@ -20,12 +22,16 @@
 - The maps of neighbours overlap by up to 160 km with the same contents, so nothing says for certain in which region a town lies. Search names a region only if all that have the town agree; of two in one country it names the country.
 - `near` is a macro of `windows.h`; hence `om_hit.within`.
 - Letters are compared with the ICU of Windows (`icu.dll`, from Windows 10 1903).
-- Map packages are opened with `immutable=1` through the SQLite in Windows (`winsqlite3`): no locks, no writing. Keep it so.
+- Map packages are opened with `immutable=1` through the SQLite in Windows (`winsqlite3`): no locks, no writing. Keep it so. Only `store.c` and `downloads.cpp` write into the map folder. Test them with folders of their own, never with the maps of the user.
+- On 30 December 2026 Geofabrik answered 403 for every map file from this connection, though its pages list them; why is not known. The program then asks once, says so, and does not try the others. **No real map was downloaded with it yet**: GitHub, where 201 of the maps come from, was only asked about one.
+- Since December 2026 each map of Geofabrik is in a folder of its own; `tools/words.py` changes the addresses.
+- `downloads_test <source folder> --ask mc us-co` asks the real servers and downloads nothing.
+- Our index of ten maps has the same entries as that of the original. Of three long streets or streams in Delaware it takes another point, and of a few words "I" in Greece and Cyprus it notes "interstate" differently.
 - Visual C++ 14.52 at `/O2` takes the wrong branch for `if (kind < 2) … else if (kind == 3) …` on two bits just read. In `webp.c` that is a `switch`, which it gets right: leave it so. GCC and Clang, also with the undefined-behaviour checks, were right with both.
 - In the table of `labels.c`, `least` is an area for water but a zoom for symbols.
 - `core/style.inc` is generated: change `tools/style.py` or `tools/style/offline-maps-dark.json`.
 - The overview file drops short pieces of borders and has no country names at zoom 0 and 1. `om_find(…, fine)` and `om_place_labels` take them from deeper levels.
-- Pictures without a window: `offline-maps-cli … picture`, or `OfflineMapsC17 --smoke-test <maps> <folder for pictures> <lon,lat,zoom>[,layers|places|words to find[,go]]` with `QT_QPA_PLATFORM=offscreen`. Off screen, Qt only knows the fonts in `QT_QPA_FONTDIR`: boxes there do not mean boxes in the real window.
+- Pictures without a window: `offline-maps-cli … picture`, or `OfflineMapsC17 --smoke-test <maps> <folder for pictures> <lon,lat,zoom>[,layers|places|maps|words to find[,go]]` with `QT_QPA_PLATFORM=offscreen`. Off screen, Qt only knows the fonts in `QT_QPA_FONTDIR`: boxes there do not mean boxes in the real window.
 - `tests/maps` is cut from installed regions by `tools/small_maps.py`.
 
 ## Measured

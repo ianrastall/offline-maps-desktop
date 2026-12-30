@@ -285,7 +285,7 @@ static void laid(om_map *m) {
 
     om_view v = {om_from_degrees(-105.283, 40.013), 15, 1100, 1100, OM_SHOW_ALL};
     const om_view andorra = {om_from_degrees(1.5218, 42.5075), 14, 800, 800, OM_SHOW_ALL}, high = {v.center, 5, 800, 800, OM_SHOW_ALL};
-    EXPECT(om_available(m, v) == OM_SHOW_ALL && om_available(m, andorra) == 0 && om_available(m, high) == OM_SHOW_ALL, "where there is something to lay on the map");
+    EXPECT(om_available(m, v) == OM_SHOW_ALL && om_available(m, andorra) == (OM_SHOW_SHOPS | OM_SHOW_SIGHTS | OM_SHOW_SERVICES) && om_available(m, high) == OM_SHOW_ALL, "where there is something to lay on the map");
     int32_t asked = 0;
     for (int32_t turn = 0; turn < 3; ++turn) {
         static const uint32_t shows[] = {OM_SHOW_ALL, OM_SHOW_FUEL, 0};
@@ -316,6 +316,38 @@ static void laid(om_map *m) {
         EXPECT((lands > 0) == (turn == 0) && (heights > 0) == (turn == 0) && !wrong, "names of lands, and heights where they are");
         om_labels_close(l);
     }
+
+    /* Shops, sights and services: each by itself, and more from nearer */
+    static const uint32_t groups[] = {OM_SHOW_SHOPS, OM_SHOW_SIGHTS, OM_SHOW_SERVICES};
+    int32_t before = 0;
+    for (int32_t turn = 0; turn < 9; ++turn) {
+        const om_view street = {om_from_degrees(-105.279, 40.0175), 14.9 + turn / 3 * 1.2, 900, 700, groups[turn % 3]};
+        om_labels *l;
+        EXPECT(om_place_labels(m, street, measure, &asked, NULL, NULL, &l) == OM_OK, "names with shops");
+        int32_t of = 0, others = 0, here = 0, numbers = 0;                          /* here: on the ground that the nearest view shows */
+        const double wide = 450 / (512 * pow(2, 17.3)), tall = 350 / (512 * pow(2, 17.3));
+        for (int32_t i = 0; i < om_label_count(l); ++i) {
+            const om_label *a = om_label_at(l, i);
+            if (a->kind != OM_LABEL_SYMBOL) continue;
+            numbers += *a->text && strspn(a->text, "0123456789") == strlen(a->text);
+            if (om_symbol_layer(a->symbol) == street.show) ++of; else ++others;
+            here += fabs(a->at.x - street.center.x) < wide && fabs(a->at.y - street.center.y) < tall;
+        }
+        EXPECT(!others && (turn < 3 ? !of : of > 0 || turn < 6), "only what is switched on, and not from far away");
+        EXPECT(!numbers, "no house numbers for names");
+        if (turn % 3 == 0) { EXPECT(turn < 6 || here > before, "more from nearer"); if (turn == 6) printf("shops on the same ground: %d, then %d\n", before, here); before = here; }
+        om_labels_close(l);
+    }
+    uint8_t kind = 0, grade = 0;
+    om_poi_take(om_poi_find((const uint8_t *)"memorial", 8), false, false, &kind, &grade);
+    om_poi_take(om_poi_find((const uint8_t *)"place_of_worship", 16), false, false, &kind, &grade);
+    om_poi_take(om_poi_find((const uint8_t *)"christian", 9), false, true, &kind, &grade);
+    EXPECT(kind == OM_SYMBOL_CROSS + 1 && grade == 1, "a church rather than a memorial");
+    kind = 0;
+    om_poi_take(om_poi_find((const uint8_t *)"bench", 5), false, false, &kind, &grade);
+    EXPECT(!kind, "no benches");
+    om_poi_take(om_poi_find((const uint8_t *)"cheese", 6), true, false, &kind, &grade);
+    EXPECT(kind == OM_SYMBOL_SHOP + 1 && grade == 2, "any other shop");
 
     char line[600], full[8000];
     v.show = OM_SHOW_ALL;

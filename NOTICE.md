@@ -2,7 +2,7 @@
 
 **The program** is in the public domain. See LICENSE.
 
-**Qt 6** (Core, Gui, Widgets and the Windows platform plugin) is used under the GNU Lesser General Public License, version 3: `LGPL-3.0-only.txt` and `GPL-3.0-only.txt`. It is linked dynamically: you may replace the Qt files beside the program with your own build of the same version. Its source is at <https://download.qt.io/archive/qt/>. Work of others inside Qt is listed in `Qt-third-party.txt`.
+**Qt 6** (Core, Gui, Network, Widgets and the plugins for the Windows platform and its encryption) is used under the GNU Lesser General Public License, version 3: `LGPL-3.0-only.txt` and `GPL-3.0-only.txt`. It is linked dynamically: you may replace the Qt files beside the program with your own build of the same version. Its source is at <https://download.qt.io/archive/qt/>. Work of others inside Qt is listed in `Qt-third-party.txt`.
 
 **The Microsoft Visual C++ runtime** is included under the terms of Visual Studio for redistributable files.
 

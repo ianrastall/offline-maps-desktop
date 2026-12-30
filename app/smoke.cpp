@@ -53,10 +53,18 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
         printf("%s: %lld ms, %d found\n", qPrintable(text), t.elapsed(), found->count());
     };
     auto within = [&](QWidget *w) { return w->isVisible() && window.rect().contains(QRect(w->mapTo(&window, QPoint()), w->size())); };
-    if (const QStringList v = view.split(','); v.size() >= 3) {          // and a fourth word: "layers", "places", or what to search for; and a fifth: go to the first
+    if (const QStringList v = view.split(','); v.size() >= 3) {          // and a fourth word: "layers", "places", "maps", or what to search for; and a fifth: go to the first
         model.show({v[0].toDouble(), v[1].toDouble()}, v[2].toDouble());
         if (v.size() > 3 && v[3] == "layers") press("Layers");
         else if (v.size() > 3 && v[3] == "places") { press("Saved Places"); printf("%d saved places\n", found->count()); }
+        else if (v.size() > 3 && v[3] == "maps") {
+            press("Maps…");
+            auto *list = window.findChild<MapsWindow *>();
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 3000) app.processEvents(QEventLoop::AllEvents, 20);
+            list->grab().toImage().save(QDir(pictures).filePath("maps.png"));
+        }
         else if (v.size() > 3) look(v[3]);
         if (v.size() > 4) key(box, Qt::Key_Return);
         wait("the view");
@@ -118,9 +126,12 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
     expect(symbols({OM_SYMBOL_WATER, OM_SYMBOL_TOILETS}) && symbols({OM_SYMBOL_FUEL}), "outdoor places and fuel");
     expect(window.credits().contains("FEMA") && window.credits().contains("Mapterhorn"), "credits for what is laid on the map");
     const auto boxes = panel->findChildren<QCheckBox *>();
-    expect(boxes.size() == 6, "a box for each layer");
+    expect(boxes.size() == 9, "a box for each layer");
+    expect(symbols({OM_SYMBOL_THEATRE, OM_SYMBOL_GROCERY, OM_SYMBOL_SCHOOL}) == 0, "no shops from this far");
     for (auto *b : boxes) {
         expect(b->isChecked(), "every layer is on at first");
+        panel->ensureWidgetVisible(b);                   // on a small screen it scrolls
+        app.processEvents();
         const QPoint corner = b->mapTo(&window, QPoint(8, b->height() / 2));
         expect(window.childAt(corner) == b, "a box that is not covered");
         b->click();
@@ -134,6 +145,22 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
     QKeyEvent close(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     app.sendEvent(&window, &close);
     expect(!panel->isVisible(), "Esc closes the panel");
+    model.show({-105.279, 40.0175}, 17.2);
+    wait("a street with shops");
+    save("shops");
+    expect(symbols({OM_SYMBOL_RESTAURANT, OM_SYMBOL_CAFE}) > 3 && symbols({OM_SYMBOL_SHOP}) > 3 && symbols({OM_SYMBOL_BANK, OM_SYMBOL_HOTEL, OM_SYMBOL_POST}), "food, shops and services");
+    for (const auto &n : model.names()) {
+        const QPointF on = model.toScreen(n.label.at);
+        if (n.label.kind != OM_LABEL_SYMBOL || n.text.isEmpty() || window.childAt(map->mapTo(&window, on.toPoint())) != map) continue;
+        const QString name = n.text;
+        mouse(QEvent::MouseButtonPress, on, Qt::LeftButton, Qt::LeftButton);
+        mouse(QEvent::MouseButtonRelease, on, Qt::LeftButton, Qt::NoButton);
+        expect(places.state() == PlacesModel::Looking && places.spot().title == name && !places.spot().caption.isEmpty(), "a click on a symbol says what it is");
+        save("symbol");
+        break;
+    }
+    expect(places.state() == PlacesModel::Looking, "there was one to click");
+    places.close();
     model.show({179.9, 52}, 4);
     wait("across the 180th meridian");
     save("meridian");
@@ -206,6 +233,38 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
     expect(!window.isFullScreen() && after == before, "Esc leaves it");
     if (after != before) fprintf(stderr, "  %d %d %d %d, not %d %d %d %d\n", after.x(), after.y(), after.width(), after.height(), before.x(), before.y(), before.width(), before.height());
 
+    press("Maps…");
+    auto *list = window.findChild<MapsWindow *>();
+    expect(list && list->isVisible(), "the list of maps");
+    if (list) {
+        auto until = [&](auto done, const char *what) { QElapsedTimer t; t.start(); while (!done() && t.elapsed() < 20000) app.processEvents(QEventLoop::AllEvents, 20); app.processEvents(); expect(done(), what); };
+        auto *table = list->findChild<QTableView *>();
+        auto button = [&](const QString &start) -> QPushButton * { for (auto *b : list->findChildren<QPushButton *>()) if (b->isVisible() && b->text().remove('&').startsWith(start)) return b; return nullptr; };
+        auto says = [&](const QString &text) { for (auto *l : list->findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(text)) return true; return false; };
+        auto shot = [&](const QString &name) { app.processEvents(); if (!pictures.isEmpty()) list->grab().toImage().save(QDir(pictures).filePath(name + ".png")); };
+        until([&] { return button("Check for Newer Maps") && button("Check for Newer Maps")->isEnabled(); }, "the maps are looked through");
+        expect(list->screen()->availableGeometry().contains(list->frameGeometry()), "the list clear of the taskbar");
+        expect(table->model()->rowCount() == om_offer_count() && says("3 of 540 maps") && says("free"), "all maps, and which are here");
+        expect(button("Download") && !button("Download")->isEnabled(), "nothing chosen, nothing to download");
+        for (auto *b : list->findChildren<QPushButton *>()) if (b->isVisible()) expect(b->width() >= b->sizeHint().width() && list->rect().contains(QRect(b->mapTo(list, QPoint()), b->size())), "the buttons whole");
+        shot("maps");
+        auto *find = list->findChild<QLineEdit *>();
+        find->setText("andor");
+        expect(table->model()->rowCount() == 1 && table->model()->index(0, 1).data().toString().startsWith("Yes"), "Andorra is found, and is here");
+        table->selectRow(0);
+        expect(button("Update 1 Map (") && button("Update 1 Map (")->isEnabled(), "it can be updated");
+        find->setText("united states");
+        table->selectAll();
+        expect(table->model()->rowCount() > 45 && button("Download") && button("Download")->text().contains("GB"), "several at once, and how much that is");
+        shot("maps chosen");
+        find->clear();
+        table->clearSelection();
+        button("Check for Newer Maps")->click();
+        until([&] { return says("3 maps could not be checked"); }, "no connection, and it says so");
+        shot("maps offline");
+        list->close();
+    }
+
     window.openMaps(QDir(maps).filePath("nothing here"));
     QElapsedTimer t;
     t.start();
@@ -217,6 +276,9 @@ static void check(QApplication &app, MainWindow &window, MapModel &model, Search
     expect(search.note() == "There are no maps to search", "searching without maps says why");
     key(box, Qt::Key_Escape);
     expect(offered, "without maps, a button to choose the folder");
+    press("Download Maps…");
+    expect(list && list->isVisible(), "and one to download some");
+    if (list) list->close();
     save("empty");
     window.close();
     app.exit(ok ? 0 : 1);

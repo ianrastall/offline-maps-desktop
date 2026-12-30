@@ -14,7 +14,7 @@ static int usage(void) {
           "  learn <folder for lists of towns>\n"
           "  find <folder for lists> <words> <lon> <lat> <zoom> [<seconds>]\n"
           "  names <lon> <lat> <zoom> <width> <height> [<layers>]   what would be written on the map\n"
-          "Layers, joined by commas: all, shading, contours, flood, lands, outdoor, fuel, feet\n", stderr);
+          "Layers, joined by commas: all, shading, contours, flood, lands, outdoor, fuel, shops, sights, services, feet\n", stderr);
     return 2;
 }
 static double now(void) {
@@ -42,7 +42,7 @@ static void tell(void *with, const om_hit *h, int32_t n, bool done) {
 }
 static uint32_t layers(const char *text) {
     static const struct { const char *name; uint32_t show; } all[] = {{"all", OM_SHOW_ALL}, {"shading", OM_SHOW_SHADING}, {"contours", OM_SHOW_CONTOURS}, {"flood", OM_SHOW_FLOOD}, {"lands", OM_SHOW_LANDS},
-        {"outdoor", OM_SHOW_OUTDOOR}, {"fuel", OM_SHOW_FUEL}, {"feet", OM_FEET}};
+        {"outdoor", OM_SHOW_OUTDOOR}, {"fuel", OM_SHOW_FUEL}, {"shops", OM_SHOW_SHOPS}, {"sights", OM_SHOW_SIGHTS}, {"services", OM_SHOW_SERVICES}, {"feet", OM_FEET}};
     uint32_t show = 0;
     for (const char *p = text; p && *p;) {
         const size_t n = strcspn(p, ",");
@@ -85,6 +85,12 @@ static int picture(om_map *map, uint32_t show, double lon, double lat, double zo
 }
 
 static int run(int n, char **a) {
+    if (n == 4 && !strcmp(a[1], "index")) {
+        const double t = now();
+        const om_status made = om_make_index(a[2], "", a[3], NULL, NULL, NULL, NULL);
+        fprintf(stderr, "%s in %.0f ms\n", made == OM_OK ? "Made" : "Failed", now() - t);
+        return made != OM_OK;
+    }
     if (n < 4) return usage();
     om_map *map;
     const double begun = now();

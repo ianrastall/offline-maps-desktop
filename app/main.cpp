@@ -28,7 +28,10 @@ int main(int argc, char **argv) {
     const QDir own = QFileInfo(settings.file()).absoluteDir();
     SearchModel search(own.filePath("places"), original.miles);
     PlacesModel places(own.filePath("saved-places.json"));
-    MainWindow window(model, search, places, settings, app.applicationDirPath() + "/world-overview.mbtiles", original);
+    const QStringList replaced = settings.text("replaced").split(',', Qt::SkipEmptyParts);
+    // The check neither asks a server nor writes to the maps it is given.
+    MapsModel maps(own.filePath("Maps"), replaced, {.server = smoke >= 0 ? "http://127.0.0.1:9" : QString()});
+    MainWindow window(model, search, places, maps, settings, app.applicationDirPath() + "/world-overview.mbtiles", original);
     bool ok = false;
     const double zoom = settings.text("zoom").toDouble(&ok);
     const om_point at{settings.text("longitude").toDouble(), settings.text("latitude").toDouble()};

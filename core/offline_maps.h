@@ -1,4 +1,5 @@
-/* Maps from vector tiles on disk: reading, drawing and placing names. No GUI, no network; the map files are never written to.
+/* Maps from vector tiles on disk: reading, drawing and placing names. No GUI, no network. The map files are never written to,
+   except that om_install_map puts a new map in the place of an old one.
    Positions are in the Mercator square: x from 0 (180 W) to 1 (180 E), y from 0 (85 N) to 1 (85 S). Text is UTF-8. */
 #ifndef OFFLINE_MAPS_H
 #define OFFLINE_MAPS_H
@@ -9,7 +10,7 @@
 extern "C" {
 #endif
 
-typedef enum om_status { OM_OK, OM_ERR_ARGUMENT, OM_ERR_MEMORY, OM_ERR_IO, OM_ERR_FORMAT, OM_STOPPED } om_status;
+typedef enum om_status { OM_OK, OM_ERR_ARGUMENT, OM_ERR_MEMORY, OM_ERR_IO, OM_ERR_FORMAT, OM_STOPPED, OM_ERR_BUSY } om_status;
 typedef struct om_point { double x, y; } om_point;
 typedef struct om_map om_map;
 
@@ -25,7 +26,8 @@ int32_t     om_region_count(const om_map *map);
 const char *om_region_id(const om_map *map, int32_t i);
 
 /* What else is laid on the map where it is installed, and whether heights are in feet */
-enum { OM_SHOW_SHADING = 1, OM_SHOW_CONTOURS = 2, OM_SHOW_FLOOD = 4, OM_SHOW_LANDS = 8, OM_SHOW_OUTDOOR = 16, OM_SHOW_FUEL = 32, OM_SHOW_ALL = 63, OM_FEET = 64 };
+enum { OM_SHOW_SHADING = 1, OM_SHOW_CONTOURS = 2, OM_SHOW_FLOOD = 4, OM_SHOW_LANDS = 8, OM_SHOW_OUTDOOR = 16, OM_SHOW_FUEL = 32,
+    OM_FEET = 64, OM_SHOW_SHOPS = 128, OM_SHOW_SIGHTS = 256, OM_SHOW_SERVICES = 512, OM_SHOW_ALL = 1023 - OM_FEET };
 
 /* Draws one square of the world: column x and row y of 2^z. `size`: pixels across; `zoom`: for the style, z to z+1;
    `ratio`: pixels in a unit of the style. Pixels are 0xffRRGGBB. With `stop`, it is asked now and then whether to give up.
@@ -37,7 +39,10 @@ om_status   om_draw(om_map *map, om_square what, uint32_t *pixels, size_t stride
 typedef enum om_label_kind { OM_LABEL_PLACE, OM_LABEL_STREET, OM_LABEL_WATER, OM_LABEL_NUMBER, OM_LABEL_STOP, OM_LABEL_REGION, OM_LABEL_SHIELD,
     OM_LABEL_LAND, OM_LABEL_HEIGHT, OM_LABEL_SYMBOL, OM_LABEL_SYMBOL_NAME } om_label_kind;
 typedef enum om_shield { OM_SHIELD_OTHER, OM_SHIELD_INTERSTATE, OM_SHIELD_US, OM_SHIELD_STATE, OM_SHIELD_MEX } om_shield;
-typedef enum om_symbol { OM_SYMBOL_FUEL, OM_SYMBOL_CHARGING, OM_SYMBOL_SHELTER, OM_SYMBOL_WATER, OM_SYMBOL_CAMP, OM_SYMBOL_TOILETS, OM_SYMBOL_COUNT } om_symbol;
+typedef enum om_symbol { OM_SYMBOL_FUEL, OM_SYMBOL_CHARGING, OM_SYMBOL_SHELTER, OM_SYMBOL_WATER, OM_SYMBOL_CAMP, OM_SYMBOL_TOILETS,
+    OM_SYMBOL_RESTAURANT, OM_SYMBOL_CAFE, OM_SYMBOL_BAR, OM_SYMBOL_GROCERY, OM_SYMBOL_SHOP,
+    OM_SYMBOL_SIGHT, OM_SYMBOL_VIEWPOINT, OM_SYMBOL_THEATRE, OM_SYMBOL_WORSHIP, OM_SYMBOL_CROSS, OM_SYMBOL_CRESCENT, OM_SYMBOL_STAR_OF_DAVID, OM_SYMBOL_WHEEL,
+    OM_SYMBOL_HOTEL, OM_SYMBOL_HOSPITAL, OM_SYMBOL_PHARMACY, OM_SYMBOL_BANK, OM_SYMBOL_POST, OM_SYMBOL_POLICE, OM_SYMBOL_SCHOOL, OM_SYMBOL_COUNT } om_symbol;
 typedef struct om_label {
     om_point at;                         /* the middle of the text; x may lie beyond 0 to 1 where the world repeats */
     om_point dot;                        /* the place itself, if `dotted` */
@@ -46,7 +51,7 @@ typedef struct om_label {
     uint32_t color;                      /* 0xRRGGBB */
     om_label_kind kind;
     om_shield shield;
-    om_symbol symbol;                    /* OM_LABEL_SYMBOL: `size` across, and no text */
+    om_symbol symbol;                    /* OM_LABEL_SYMBOL: `size` across; the text is only its name, or "" */
     bool upper, dotted;
     const char *text;
 } om_label;
@@ -64,6 +69,7 @@ void            om_labels_close(om_labels *labels);
 /* Which layers have something installed in this view, however far it is zoomed out; and from which zoom on a layer is drawn */
 uint32_t        om_available(const om_map *map, om_view view);
 float           om_shown_from(uint32_t layer);
+uint32_t        om_symbol_layer(om_symbol symbol);        /* which layer it belongs to */
 
 /* Whom to name for what is laid on the map in this view: `line` in short, `full` with the makers and their licences, one in a line.
    What does not fit is left out. */
@@ -92,6 +98,32 @@ typedef struct om_hit {
    OM_ERR_IO and OM_ERR_FORMAT: some of the regions could not be searched. */
 typedef void (*om_hits)(void *with, const om_hit *hits, int32_t count, bool done);
 om_status   om_search(om_finder *finder, const char *query, om_point near_degrees, bool wide, int32_t limit, om_hits tell, void *tell_with, om_stop stop, void *stop_with);
+
+/* ---- Looking after the maps ----
+   The maps that can be had. `bytes`: about how large; the corners in degrees, generously; the strings last forever. */
+typedef struct om_offer { const char *id, *name, *country, *continent, *url; int64_t bytes; double west, south, east, north; } om_offer;
+int32_t     om_offer_count(void);
+om_offer    om_offer_at(int32_t i);                       /* sorted by id */
+
+/* Who downloads or installs a map of `folder` holds its lock meanwhile; Offline Maps does the same. OM_ERR_BUSY: somebody else does. */
+typedef struct om_lock om_lock;
+om_status   om_lock_region(const char *folder, const char *id, om_lock **lock);
+void        om_unlock_region(om_lock *lock);
+
+/* Takes the finished download <folder>/<id>/staging/package.part: checks that it is the map of this region and undamaged, makes the
+   index for searching, and only then puts it in the place of the map before. That one stays on disk until om_tidy_region.
+   `scratch`: a folder on a quick disk where the index is made, or NULL. OM_ERR_FORMAT: not a usable map, and it was removed.
+   Whatever goes wrong, the map before is still there and in use. */
+typedef enum om_step { OM_STEP_CHECK, OM_STEP_INDEX } om_step;
+typedef void (*om_progress)(void *with, om_step step, uint64_t done, uint64_t all);
+typedef struct om_origin { const char *url, *etag, *last_modified, *downloaded_at; } om_origin;       /* as the server says it, or NULL; the time as 2026-12-31T23:59:59Z */
+om_status   om_install_map(const char *folder, const char *id, const om_origin *from, const char *scratch, om_progress tell, void *with, om_stop stop, void *stop_with);
+/* Removes the maps before the present one. Returns how many are still there because a program has them open. */
+int32_t     om_tidy_region(const char *folder, const char *id);
+
+/* Makes the index for searching a map, `out`. `sha256` of the map is noted in it. */
+enum { OM_INDEX_SCHEMA = 4 };
+om_status   om_make_index(const char *package, const char *sha256, const char *out, om_progress tell, void *with, om_stop stop, void *stop_with);
 
 #ifdef __cplusplus
 }

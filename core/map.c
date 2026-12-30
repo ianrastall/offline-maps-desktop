@@ -322,7 +322,8 @@ om_tile *om_ground(om_map *m, int32_t z, int32_t x, int32_t y, om_status *s) {
 int32_t om_laid(const om_map *m, om_view v, om_source what, const char **ids, int32_t most) {
     const double scale = 512 * pow(2, v.zoom), w = v.width / 2 / scale, top = v.center.y - v.height / 2 / scale, bottom = v.center.y + v.height / 2 / scale;
     int32_t n = 0;
-    for (int32_t i = m->first[what]; i < m->first[what + 1]; ++i) {
+    const int32_t end = what == OM_PART_MAP ? m->count : m->first[what + 1];          /* without the overview */
+    for (int32_t i = m->first[what]; i < end; ++i) {
         const source *r = &m->sources[i];
         bool seen = false;
         for (int32_t turn = -1; turn <= 1; ++turn) seen |= r->left + turn <= v.center.x + w && r->right + turn >= v.center.x - w;
@@ -336,10 +337,11 @@ uint32_t om_available(const om_map *m, om_view v) {
     const char *id;
     if (!m) return 0;
     return (om_laid(m, v, OM_PART_TERRAIN, &id, 0) ? OM_SHOW_SHADING | OM_SHOW_CONTOURS : 0) | (om_laid(m, v, OM_PART_LAID, &id, 0) ? OM_SHOW_FLOOD | OM_SHOW_LANDS : 0) |
-        (om_laid(m, v, OM_PART_PLACES, &id, 0) ? OM_SHOW_OUTDOOR | OM_SHOW_FUEL : 0);
+        (om_laid(m, v, OM_PART_PLACES, &id, 0) ? OM_SHOW_OUTDOOR | OM_SHOW_FUEL : 0) | (om_laid(m, v, OM_PART_MAP, &id, 0) ? OM_SHOW_SHOPS | OM_SHOW_SIGHTS | OM_SHOW_SERVICES : 0);
 }
 float om_shown_from(uint32_t layer) {
-    return layer == OM_SHOW_CONTOURS ? (float)OM_CONTOURS_FROM : layer == OM_SHOW_FLOOD ? 9.0f : layer == OM_SHOW_LANDS ? (float)OM_OVERVIEW_ONLY : layer == OM_SHOW_OUTDOOR || layer == OM_SHOW_FUEL ? (float)OM_PLACES_FROM : 0;
+    return layer == OM_SHOW_CONTOURS ? (float)OM_CONTOURS_FROM : layer == OM_SHOW_FLOOD ? 9.0f : layer == OM_SHOW_LANDS ? (float)OM_OVERVIEW_ONLY : layer == OM_SHOW_OUTDOOR || layer == OM_SHOW_FUEL ? (float)OM_PLACES_FROM :
+        layer & (OM_SHOW_SHOPS | OM_SHOW_SIGHTS | OM_SHOW_SERVICES) ? (float)OM_POIS_FROM : 0;
 }
 void om_find(om_map *m, int32_t z, int32_t x, int32_t y, bool fine, uint32_t show, om_stop stop, void *with, om_founds *out) {
     out->count = 0;

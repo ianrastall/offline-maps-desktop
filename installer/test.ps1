@@ -49,6 +49,7 @@ try {
         Assert 'the command line works' ("$found" -match 'Colorado' -and @(Get-ChildItem "$places\*.towns").Count -eq 3)
     } finally { $env:Path, $env:LOCALAPPDATA = $before; Remove-Item Env:QT_QPA_PLATFORM_PLUGIN_PATH, Env:QT_QPA_PLATFORM, Env:QT_QPA_FONTDIR }
     Assert 'has the part of Qt for a real window' (Test-Path "$app\platforms\qwindows.dll")
+    Assert 'has what downloads need' ((Test-Path "$app\Qt6Network.dll") -and (Test-Path "$app\tls\qschannelbackend.dll"))
     if (Test-Path "$base\build\installed") { Remove-Item "$base\build\installed" -Recurse }
     Copy-Item "$work\pictures" "$base\build\installed" -Recurse
 

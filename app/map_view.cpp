@@ -94,6 +94,15 @@ qint64 MapView::savedAt(QPointF at) const {
     return found;
 }
 
+const MapModel::Name *MapView::symbolAt(QPointF at) const {
+    for (const MapModel::Name &n : model_.names()) {
+        if (n.label.kind != OM_LABEL_SYMBOL) continue;
+        for (int turn = -1; turn <= 1; ++turn)
+            if (QLineF(model_.toScreen({n.label.at.x + turn, n.label.at.y}), at).length() <= n.label.size / 2 + 2) return &n;
+    }
+    return nullptr;
+}
+
 void MapView::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     held_ = true;
@@ -103,7 +112,7 @@ void MapView::mousePressEvent(QMouseEvent *e) {
 }
 void MapView::mouseMoveEvent(QMouseEvent *e) {
     if (held_ && (moved_ || (e->position() - pressed_).manhattanLength() > 3)) { moved_ = true; model_.pan(e->position() - last_); last_ = e->position(); }
-    if (!held_) setCursor(savedAt(e->position()) ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+    if (!held_) setCursor(savedAt(e->position()) || symbolAt(e->position()) ? Qt::PointingHandCursor : Qt::OpenHandCursor);
     emit pointed(MapModel::coordinates(model_.toDegrees(e->position())));
 }
 void MapView::mouseReleaseEvent(QMouseEvent *e) {
@@ -111,7 +120,13 @@ void MapView::mouseReleaseEvent(QMouseEvent *e) {
     const bool click = held_ && !moved_;
     held_ = false;
     setCursor(Qt::OpenHandCursor);
-    if (const qint64 id = click ? savedAt(e->position()) : 0) places_.look(id);
+    if (!click) return;
+    if (const qint64 id = savedAt(e->position())) return places_.look(id);
+    if (const MapModel::Name *n = symbolAt(e->position())) {
+        const QString what = symbolName(n->label.symbol);
+        const double x = n->label.at.x;
+        places_.look(Spot{n->text.isEmpty() ? what : n->text, n->text.isEmpty() ? QString() : what, om_to_degrees({x - std::floor(x), n->label.at.y}), std::max(model_.zoom(), 16.0)});
+    }
 }
 void MapView::mouseDoubleClickEvent(QMouseEvent *e) { if (e->button() == Qt::LeftButton) model_.magnify(1, e->position()); }
 void MapView::wheelEvent(QWheelEvent *e) {

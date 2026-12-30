@@ -147,7 +147,7 @@ bool om_write_file(const char *file, const void *data, size_t size) {
         const HANDLE h = CreateFileW(part, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h != INVALID_HANDLE_VALUE) {
             DWORD done = 0;
-            ok = WriteFile(h, data, (DWORD)size, &done, NULL) && done == size;
+            ok = WriteFile(h, data, (DWORD)size, &done, NULL) && done == size && FlushFileBuffers(h);
             CloseHandle(h);
             ok = ok && MoveFileExW(part, wide, MOVEFILE_REPLACE_EXISTING);
             if (!ok) DeleteFileW(part);
@@ -156,6 +156,24 @@ bool om_write_file(const char *file, const void *data, size_t size) {
     free(part);
     free(wide);
     return ok;
+}
+void om_remove_file(const char *file) {
+    wchar_t *wide = widen(file);
+    if (wide) DeleteFileW(wide);
+    free(wide);
+}
+bool om_move_file(const char *from, const char *to) {
+    wchar_t *a = widen(from), *b = widen(to);
+    if (b) for (wchar_t *c = b + 3; *b && *(c - 1) && *c; ++c) if (*c == L'/' || *c == L'\\') { const wchar_t was = *c; *c = 0; CreateDirectoryW(b, NULL); *c = was; }
+    const bool ok = a && b && MoveFileExW(a, b, MOVEFILE_WRITE_THROUGH);
+    free(a);
+    free(b);
+    return ok;
+}
+void om_now(char out[24]) {
+    SYSTEMTIME t;
+    GetSystemTime(&t);
+    snprintf(out, 24, "%04u-%02u-%02uT%02u:%02u:%02uZ", t.wYear % 10000u, t.wMonth % 100u, t.wDay % 100u, t.wHour % 100u, t.wMinute % 100u, t.wSecond % 100u);
 }
 void om_remove_files(const char *folder, const char *prefix) {
     char pattern[1100], file[1400];

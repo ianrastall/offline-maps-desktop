@@ -2,6 +2,7 @@
 #include "map_lettering.hpp"
 #include <QGridLayout>
 #include <QPainter>
+#include <QScrollBar>
 
 namespace {
 // Colours or signs and what they mean, two in a row
@@ -39,11 +40,14 @@ private:
 }
 
 LayersPanel::LayersPanel(MapModel &model, Settings &settings, const Original &original, QWidget *parent)
-    : QWidget(parent), model_(model), settings_(settings), units_(original.miles ? OM_FEET : 0) {
-    setAutoFillBackground(true);
+    : QScrollArea(parent), model_(model), settings_(settings), units_(original.miles ? OM_FEET : 0) {
+    setWidgetResizable(true);
+    setFrameShape(QFrame::NoFrame);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setAttribute(Qt::WA_NoMousePropagation);
     setCursor(Qt::ArrowCursor);
-    auto *grid = new QGridLayout(this);
+    auto *all = new QWidget;
+    auto *grid = new QGridLayout(all);
     grid->setContentsMargins(16, 12, 16, 14);
     grid->setHorizontalSpacing(18);
     grid->setVerticalSpacing(5);
@@ -57,15 +61,24 @@ LayersPanel::LayersPanel(MapModel &model, Settings &settings, const Original &or
         hint->setForegroundRole(QPalette::PlaceholderText);
         grid->addWidget(box, at + 1, 0);
         grid->addWidget(hint, at + 1, 1, Qt::AlignRight);
-        if (!legend.empty()) grid->addWidget(new Legend(std::move(legend), this), at + 2, 0, 1, 2);
+        if (!legend.empty()) grid->addWidget(new Legend(std::move(legend), all), at + 2, 0, 1, 2);
         rows_.push_back({layer, setting, box, hint});
         connect(box, &QCheckBox::toggled, this, [this, box, setting] { settings_.set(setting, box->isChecked() ? "true" : "false"); apply(); });
     };
+    const auto sign = [](om_symbol symbol) { return Legend::Entry{{}, symbol, symbolName(symbol)}; };
+    // What is looked for most often comes first.
+    add(OM_SHOW_SHOPS, "shops", true, tr("Food and shops"), {sign(OM_SYMBOL_RESTAURANT), sign(OM_SYMBOL_CAFE),
+        sign(OM_SYMBOL_BAR), sign(OM_SYMBOL_GROCERY), sign(OM_SYMBOL_SHOP)});
+    add(OM_SHOW_SIGHTS, "sights", true, tr("Sights"), {sign(OM_SYMBOL_SIGHT), sign(OM_SYMBOL_VIEWPOINT),
+        sign(OM_SYMBOL_THEATRE), sign(OM_SYMBOL_WORSHIP)});
+    add(OM_SHOW_SERVICES, "services", true, tr("Hotels and services"), {sign(OM_SYMBOL_HOTEL), sign(OM_SYMBOL_HOSPITAL),
+        sign(OM_SYMBOL_PHARMACY), sign(OM_SYMBOL_BANK), sign(OM_SYMBOL_POST), sign(OM_SYMBOL_POLICE),
+        sign(OM_SYMBOL_SCHOOL)});
+    add(OM_SHOW_FUEL, "fuel", true, tr("Fuel and charging"), {sign(OM_SYMBOL_FUEL), sign(OM_SYMBOL_CHARGING)});
+    add(OM_SHOW_OUTDOOR, "outdoor", original.outdoor, tr("Outdoor places"), {sign(OM_SYMBOL_CAMP), sign(OM_SYMBOL_SHELTER),
+        sign(OM_SYMBOL_WATER), sign(OM_SYMBOL_TOILETS)});
     add(OM_SHOW_SHADING, "shading", original.shading, tr("Terrain shading"), {});
     add(OM_SHOW_CONTOURS, "contours", original.contours, original.miles ? tr("Contour lines, in feet") : tr("Contour lines, in meters"), {});
-    add(OM_SHOW_OUTDOOR, "outdoor", original.outdoor, tr("Outdoor places"), {{{}, OM_SYMBOL_CAMP, tr("Campground")}, {{}, OM_SYMBOL_SHELTER, tr("Shelter")},
-        {{}, OM_SYMBOL_WATER, tr("Drinking water")}, {{}, OM_SYMBOL_TOILETS, tr("Toilets")}});
-    add(OM_SHOW_FUEL, "fuel", true, tr("Fuel and charging"), {{{}, OM_SYMBOL_FUEL, tr("Fuel")}, {{}, OM_SYMBOL_CHARGING, tr("Charging")}});
     add(OM_SHOW_LANDS, "lands", original.lands, tr("Public lands (USA)"), {{QColor("#2f9e44"), -1, tr("Open")}, {QColor("#d9a400"), -1, tr("Restricted")},
         {QColor("#868e96"), -1, tr("Closed")}, {QColor("#ced4da"), -1, tr("Not known")}});
     add(OM_SHOW_FLOOD, "flood", original.flood, tr("Flood zones (USA)"), {{QColor("#1c4fa0"), -1, tr("Floodway")}, {QColor("#2f7fd8"), -1, tr("High risk")},
@@ -74,8 +87,15 @@ LayersPanel::LayersPanel(MapModel &model, Settings &settings, const Original &or
     int most = 0;
     for (const QString &s : {tr("none here"), tr("zoom in")}) most = std::max(most, fontMetrics().horizontalAdvance(s) + 4);
     grid->setColumnMinimumWidth(1, most);
+    setWidget(all);
     connect(&model_, &MapModel::changed, this, &LayersPanel::explain);
     apply();
+}
+// All of it if there is room for that, and otherwise with a scroll bar
+void LayersPanel::fit(int most) {
+    const QSize whole = widget()->sizeHint();
+    const bool scrolls = whole.height() > most;
+    resize(whole.width() + (scrolls ? verticalScrollBar()->sizeHint().width() : 0), scrolls ? most : whole.height());
 }
 void LayersPanel::apply() {
     uint32_t show = units_;

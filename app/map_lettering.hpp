@@ -9,7 +9,8 @@ class QPainter;
 // A name as a picture, ready to be put on the map
 struct NameLook { QImage picture; QPointF corner; };     // of the picture, from the middle of the name, in units of the screen
 
-// The sign of fuel and outdoor places
+// The signs of places, and what they mean
+QString symbolName(om_symbol symbol);
 void drawSymbol(QPainter &p, om_symbol symbol, const QRectF &at);
 
 // Writes the names. Qt shapes every script and finds a font for it.

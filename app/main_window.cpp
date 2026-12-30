@@ -8,6 +8,7 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScreen>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWindow>
 
@@ -53,8 +54,8 @@ private:
 };
 }
 
-MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places, Settings &settings, const QString &overview, const Original &original)
-    : model_(model), search_(search), places_(places), settings_(settings), overview_(overview), miles_(original.miles) {
+MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places, MapsModel &maps, Settings &settings, const QString &overview, const Original &original)
+    : model_(model), search_(search), places_(places), maps_(maps), settings_(settings), overview_(overview), miles_(original.miles) {
     setWindowTitle(tr("Offline Maps C17"));
     setMinimumSize(560, 420);
     auto *all = new QVBoxLayout(this);
@@ -69,15 +70,24 @@ MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places
     where_ = new QLabel;
     credit_ = new ShortLabel;
     credit_->setForegroundRole(QPalette::PlaceholderText);
-    auto *folder = new QPushButton(tr("Map &Folder…"));
-    folder->setToolTip(tr("Choose where your maps are"));
+    mapsButton_ = new QPushButton(tr("&Maps…"));
+    mapsButton_->setToolTip(tr("Download and update maps, or choose where they are"));
     row->addWidget(where_);
     row->addSpacing(16);
     row->addWidget(credit_, 1);
     row->addSpacing(8);
-    row->addWidget(folder);
+    row->addWidget(mapsButton_);
     all->addWidget(status_);
-    connect(folder, &QPushButton::clicked, this, &MainWindow::chooseFolder);
+    connect(mapsButton_, &QPushButton::clicked, this, &MainWindow::showMaps);
+    connect(&maps_, &MapsModel::changed, this, [this] {
+        mapsButton_->setText(!maps_.loading() ? tr("&Maps…") : maps_.permille() < 0 ? tr("&Maps: downloading…") : tr("&Maps: %1 %").arg(maps_.permille() / 10));
+    });
+    connect(&maps_, &MapsModel::installed, this, [this](const om_offer &offer) {
+        // The first map may have made the folder.
+        if (model_.folder() == maps_.folder()) model_.reopen(offer);
+        else { settings_.set("maps", maps_.folder()); openMaps(maps_.folder()); }
+    });
+    connect(&maps_, &MapsModel::oldChanged, this, [this] { settings_.set("replaced", maps_.old().join(',')); settings_.write(); });
 
     buttons_ = new QWidget(map_);
     auto *column = new QVBoxLayout(buttons_);
@@ -128,7 +138,11 @@ MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places
     auto *choose = new QPushButton(tr("&Choose Map Folder…"));
     choose->setMinimumHeight(34);
     inside->addWidget(noticeText_);
+    auto *download = new QPushButton(tr("&Download Maps…"));
+    download->setMinimumHeight(34);
+    inside->addWidget(download);
     inside->addWidget(choose);
+    connect(download, &QPushButton::clicked, this, &MainWindow::showMaps);
     connect(choose, &QPushButton::clicked, this, &MainWindow::chooseFolder);
     notice_->hide();
 
@@ -136,6 +150,8 @@ MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places
     connect(&model_, &MapModel::opened, this, [this] {
         if (!model_.folder().isEmpty()) places_.import(QDir(model_.folder()).filePath("saved-places.json"));
         search_.use(model_.map(), model_.center());
+        // The maps before may still be open somewhere for a moment.
+        QTimer::singleShot(2000, &maps_, &MapsModel::tidy);
         showState();
     });
     connect(&model_, &MapModel::changed, this, &MainWindow::showCredits);
@@ -151,6 +167,7 @@ MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places
 
 void MainWindow::openMaps(const QString &folder) {
     model_.open(overview_, folder);
+    maps_.use(folder);
     showState();
 }
 void MainWindow::showState() {
@@ -173,8 +190,18 @@ void MainWindow::showCredits() {
     credit_->setText(text);
     credit_->setToolTip(full.isEmpty() ? base : base + "\n" + full);
 }
+void MainWindow::showMaps() {
+    if (!mapsWindow_) {
+        mapsWindow_ = new MapsWindow(maps_, this);
+        connect(mapsWindow_, &MapsWindow::folderWanted, this, &MainWindow::chooseFolder);
+    }
+    mapsWindow_->show();
+    mapsWindow_->raise();
+    mapsWindow_->activateWindow();
+}
 void MainWindow::chooseFolder() {
-    const QString folder = QFileDialog::getExistingDirectory(this, tr("Choose Map Folder"), model_.folder());
+    QWidget *over = mapsWindow_ && mapsWindow_->isVisible() ? static_cast<QWidget *>(mapsWindow_) : this;
+    const QString folder = QFileDialog::getExistingDirectory(over, tr("Choose Map Folder"), model_.folder());
     if (folder.isEmpty()) return;
     settings_.set("maps", folder);
     openMaps(folder);
@@ -185,9 +212,9 @@ void MainWindow::placeOverlays() {
     layersButton_->move(map_->width() - layersButton_->width() - 14, 14);
     find_->move(14, 14);
     find_->setRoom({map_->width() - layersButton_->width() - 14 * 2 - 10, map_->height() - 14 - 40});
-    layers_->adjustSize();
     // Beneath its button, or beside it where the window is low
     const int below = layersButton_->geometry().bottom() + 8;
+    layers_->fit(map_->height() - 14 * 2);
     const bool fits = below + layers_->height() + 14 <= map_->height() - buttons_->sizeHint().height() - 14;
     layers_->move(map_->width() - layers_->width() - 14 - (fits ? 0 : layersButton_->width() + 8), fits ? below : 14);
     buttons_->adjustSize();
@@ -232,6 +259,8 @@ void MainWindow::closeEvent(QCloseEvent *e) {
     settings_.set("latitude", QString::number(model_.center().y, 'f', 6));
     settings_.set("zoom", QString::number(model_.zoom(), 'f', 4));
     settings_.write();
+    if (mapsWindow_) mapsWindow_->close();
+    maps_.stop();                                       // it goes on from there the next time it is asked for
     QWidget::closeEvent(e);
 }
 void MainWindow::fullScreen(bool on) {

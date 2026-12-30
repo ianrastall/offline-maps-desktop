@@ -55,8 +55,12 @@ size_t    om_tile_weight(const om_tile *t);
 typedef struct om_builder { om_tile *t; size_t feature_room, part_room, point_room, text_room; } om_builder;
 bool om_build(om_builder *b, int32_t layer, om_feature f, const om_unit *points, uint32_t count, const char *name);      /* one part; name: or NULL */
 
+/* ---- Shops, sights and services (pois.c). A feature of that layer has the symbol + 1 as its kind and its grade as its level. ---- */
+int32_t om_poi_find(const uint8_t *value, size_t n);                               /* 0: not one that is drawn */
+void    om_poi_take(int32_t found, bool shop, bool religion, uint8_t *kind, uint8_t *grade);
+
 /* ---- The regions on disk (map.c) ---- */
-enum { OM_GROUND = 512, OM_GROUND_DEEPEST = 12, OM_CONTOURS_FROM = 10, OM_PLACES_FROM = 11 };
+enum { OM_GROUND = 512, OM_GROUND_DEEPEST = 12, OM_CONTOURS_FROM = 10, OM_PLACES_FROM = 11, OM_POIS_FROM = 15 };
 enum { OM_DEEPEST = 14, OM_OVERVIEW_DEEPEST = 7, OM_OVERVIEW_ONLY = 6, OM_FINE_BORDERS = 5, OM_MOST_REGIONS = 48 };
 /* The tiles of a square, those of the regions first and the overview last. A deeper square gets the tile it lies in.
    The overview leaves out short pieces of borders when zoomed out, so with `fine` they come from smaller tiles. */
@@ -92,10 +96,17 @@ om_status om_contours(om_map *m, int32_t z, int32_t x, int32_t y, bool feet, om_
 /* ---- Words, for searching (words.c) ---- */
 enum { OM_WORD = 64 };
 bool    om_next_word(const char **p, bool typed, char *out, size_t size);          /* small, without marks; `typed`: with "ue" for "ü" */
+struct UCaseMap;
+void    om_lower(const struct UCaseMap *rules, const char *s, size_t n, char *out, size_t size);
+void    om_canonical_stored(const struct UCaseMap *rules, const char *text, char *out, size_t size);       /* as Offline Maps writes it into an index */
 void    om_canonical(const char *text, bool typed, char *out, size_t size);        /* all words, with one space between, and the short forms of "Street" and such */
 bool    om_is_dense(const char *word);                                             /* in letters that are written without spaces */
 int32_t om_match(const char *query, int32_t most, char *out, size_t size);         /* a query for the index; returns how many words */
 void    om_category_words(const char *category, char *out, size_t size);           /* what it is called in many languages, as om_canonical */
+const char *om_category_said(const char *category);                                /* the same as it is written */
+size_t  om_expand(const char *text, char *out, size_t n, size_t size);             /* adds all words, and the other ways to write them, to n bytes of text */
+int32_t om_offer_find(const char *id);                                             /* or -1 */
+bool    om_offer_fits(int32_t i, const double degrees[4]);                         /* whether a map from west, south to east, north is that of this region */
 void    om_region_label(const char *id, char *out, size_t size);                   /* "Illinois, USA" */
 
 /* ---- Files ---- */
@@ -105,6 +116,9 @@ struct sqlite3 *om_database(const char *file);                                  
 const unsigned char *om_map_file(const char *file, size_t *size);                  /* NULL if there is none */
 void om_unmap_file(const unsigned char *data);
 bool om_write_file(const char *file, const void *data, size_t size);               /* all of it or nothing; makes the folder */
+void om_remove_file(const char *file);
+void om_now(char out[24]);                                                         /* 2026-12-31T23:59:59Z */
+bool om_move_file(const char *from, const char *to);                               /* on the same disk; makes the folder */
 void om_remove_files(const char *folder, const char *prefix);                      /* whose names begin like this */
 /* A lossless WebP picture of this size, 0xAARRGGBB. free() it. */
 om_status om_webp_read(const unsigned char *data, size_t size, int32_t width, int32_t height, uint32_t **out);

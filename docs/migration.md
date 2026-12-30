@@ -3,7 +3,7 @@
 **From** `D:\jupiter\offline-maps` (Windows 0.23.0: WinUI 3, a Rust core, and MapLibre in a WebView2 browser). It stays untouched and installed.
 **To** `D:\oberon\offline-maps` (C17 core, C++23, Qt 6 Widgets, MSVC).
 
-There is no browser inside any more. The core reads the vector tiles and draws them itself; Qt writes the names, so that every script is shaped properly. The maps on disk are the same: nothing is downloaded again, and nothing in the map folder is ever changed.
+There is no browser inside any more. The core reads the vector tiles and draws them itself; Qt writes the names, so that every script is shaped properly. The maps on disk are the same: nothing is downloaded again, and the map folder is only changed where a map is downloaded or updated.
 
 The Android app stays in the old repository, with the Rust core it shares.
 
@@ -13,17 +13,17 @@ The Android app stays in the old repository, with the Rust core it shares.
 | `web/map.js` with MapLibre, `offline-maps-dark.json` | `core/draw.c`, `raster.c`, `labels.c`, `style.inc` (made by `tools/style.py`) | Done, except what is listed below |
 | Overview of the world | the same file in `content/` | Done; borders are more complete when zoomed out |
 | `MainWindow.Map` | `viewmodels/map_model.*`, `app/map_view.*`, `app/map_lettering.*` | Done |
-| `search.rs`, `addresses.rs`, `places.rs` | `core/search.c`, `words.c`, `viewmodels/search_model.*`, `places_model.*`, `services/saved_places.*`, `app/search_panel.*` | Done for finding; making the indexes is step 5 |
+| `search.rs`, `addresses.rs`, `places.rs` | `core/search.c`, `words.c`, `viewmodels/search_model.*`, `places_model.*`, `services/saved_places.*`, `app/search_panel.*` | Done for finding; the index of a map is made by `core/index.c`, that of addresses is still to come |
 | `extras.rs`, `terrain.rs`, `overlays.rs` | `core/map.c`, `webp.c`, `terrain.c`, `labels.c`, `credits.c`, `app/layers_panel.*` | Done for showing; making and downloading them is step 5 |
-| Regions, downloads, updates | – | Step 5 |
+| `download.rs`, `update.rs`, `store.rs`, regions window | `services/downloads.*`, `core/store.c`, `index.c`, `viewmodels/maps_model.*`, `app/maps_window.*` | Done for the detailed maps. Terrain, stations, addresses, flood zones and lands are still to come |
 
 ## Steps
 
 1. **The map.** All installed regions and the overview, dark, with names, road signs, scale and coordinates. Mouse, wheel and keyboard. It starts where the original was last, and then remembers its own place. *Done 30 December 2026.*
 2. **Finding.** Search for towns, streets, addresses and places with the indexes that are already on disk, and the saved places. *Done 30 December 2026.*
-3. **What lies on the map.** Fuel, charging and outdoor places, terrain shading, contour lines, flood zones, public lands. Each has a switch under **Layers**. *Done 30 December 2026, before step 2. Symbols for shops and sights are still to come.*
+3. **What lies on the map.** Fuel, charging and outdoor places, terrain shading, contour lines, flood zones, public lands. Each has a switch under **Layers**. *Done 30 December 2026, before step 2. Symbols for food, shops, sights, hotels and services followed in 0.4.0.*
 4. **Installable.** Notices, per-user installer with its own Start entry **Offline Maps C17**. *Done 30 December 2026, except a setting for the text size.*
-5. **Looking after maps.** Regions window with downloads and updates, import and export, saving a map picture.
+5. **Looking after maps.** Downloads and updates of the detailed maps with their search: *built 30 December 2026, not yet tried with a real download.* Then: the same for terrain, stations, addresses, flood zones and lands; removing maps; import and export; saving a map picture.
 6. **Replacing the original.** Only once steps 2 to 5 are done.
 
 ## Different on purpose or not there yet
@@ -33,8 +33,9 @@ The Android app stays in the old repository, with the Rust core it shares.
 - Saved places are kept in a file of our own. Those of the original are taken over, also later ones; it does not get to know of ours.
 - Dark only, as all of Oberon.
 - Names along a street are straight and stand where the street is; MapLibre bends them.
-- No hatching on danger areas, prisons and building sites, no arrows for one-way streets, no symbols for shops and sights.
+- No hatching on danger areas, prisons and building sites, no arrows for one-way streets.
 - Long road signs such as "EJE CENTRAL" wait until zoom 13.5, or they would cover a city.
 - Fuel and charging have a switch of their own; the original showed them always.
+- Food, shops, sights and services have 20 coloured symbols, the most important from zoom 15 and all from 17. The original had about 100 grey ones, benches and waste baskets among them. The map files hold no museums or attractions, so neither program can show those.
 - The names of public lands are left out where there is no room, and places without a name show only their symbol.
 - States and provinces are named from zoom 3.4 on, so that the names of countries have room.

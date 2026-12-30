@@ -25,6 +25,8 @@ typedef struct class {
 #define FLOW(low, z1, s0, s1, ...) {OM_L_WATER_LINES_LABELS, {__VA_ARGS__}, LINE, OM_LABEL_WATER, low, 99, low, s0, z1, s1, 0, 0, 0x8b9aa8, false, false, 0, 0}
 #define STREET(...) {OM_L_STREET_LABELS, {__VA_ARGS__}, LINE, OM_LABEL_STREET, 12, 99, 12, 10, 15, 13, 0, 0, 0xdedef0, false, false, 0, 0}
 #define MARK(low, small, large, named, kind, what, show) {OM_L_STATIONS, {kind}, SYMBOL, OM_LABEL_SYMBOL, low, 99, 11, small, 19, large, 0, 0, 0xd6d3d1, false, false, named, 0, show, what}
+/* Shops, sights and services of a grade: each has a symbol of its own. "most" is the grade. */
+#define POIS(grade, low, named) {OM_L_POIS, {0}, SYMBOL, OM_LABEL_SYMBOL, low, 99, 15, 15, 19, 24, 0, 0, 0xc9c5c2, false, false, named, grade, OM_SHOW_SHOPS | OM_SHOW_SIGHTS | OM_SHOW_SERVICES, 0}
 #define ROUTE(low, ...) {OM_L_STREET_LABELS, {__VA_ARGS__}, SHIELD, OM_LABEL_SHIELD, low, 99, 10, 10, 18, 13, 0, 0, 0xffffff, false, false, 0, 0}
 static const class classes[] = {
     PLACE(OM_K_CAPITAL, 4, 12, 5, 12, 10, 16, false), PLACE(OM_K_STATE_CAPITAL, 4, 14, 6, 11, 10, 15, false), PLACE(OM_K_CITY, 6, 14, 7, 11, 10, 14, false),
@@ -39,10 +41,10 @@ static const class classes[] = {
     AREA(4, 10, 11, 14, 1e9f, 0), AREA(8, 12, 10, 13, 1e7f, 1e9f), AREA(11, 14, 10, 12, 1e5f, 1e7f), AREA(14, 17, 10, 12, 1, 1e5f),
     ROUTE(13, OM_K_SECONDARY),
     {OM_L_PUBLIC_LAND_LABELS, {0}, POINT, OM_LABEL_LAND, 11, 99, 11, 10.5f, 16, 12, 0, 0, 0x8fd19e, false, false, 0, 0, OM_SHOW_LANDS, 0},
-    STREET(OM_K_TRUNK, OM_K_MOTORWAY), STREET(OM_K_PRIMARY), STREET(OM_K_SECONDARY), STREET(OM_K_TERTIARY), STREET(OM_K_UNCLASSIFIED, OM_K_RESIDENTIAL, OM_K_LIVING_STREET),
+    STREET(OM_K_TRUNK, OM_K_MOTORWAY), STREET(OM_K_PRIMARY), STREET(OM_K_SECONDARY), STREET(OM_K_TERTIARY), POIS(0, 15, 15.5f), STREET(OM_K_UNCLASSIFIED, OM_K_RESIDENTIAL, OM_K_LIVING_STREET),
     STREET(OM_K_PEDESTRIAN, OM_K_TRACK), {OM_L_STREETS_POLYGONS_LABELS, {OM_K_PEDESTRIAN}, POINT, OM_LABEL_STREET, 14, 99, 14, 10, 17, 12, 0, 0, 0xdedef0, false, false, 0, 0},
     FLOW(12, 15, 10, 12, OM_K_RIVER, OM_K_CANAL), FLOW(14, 17, 9, 11, OM_K_STREAM, OM_K_DITCH),
-    STOP(15, OM_K_TRAM_STOP), STOP(16, OM_K_BUS_STOP),
+    STOP(15, OM_K_TRAM_STOP), POIS(1, 16, 16.75f), STOP(16, OM_K_BUS_STOP), POIS(2, 17, 17.5f),
     {OM_L_OVERVIEW_LABELS, {OM_K_COUNTRY}, POINT, OM_LABEL_REGION, 0, 99, 3, 9, 6, 13, 0, 0, 0xb5b5c6, true, false, 0, 0},
     {OM_L_OVERVIEW_PLACES, {0}, POINT, OM_LABEL_PLACE, 0, 99, 3, 13, 8, 16, 0, 0, 0xdedef0, false, true, 0, 0},
     {OM_L_OVERVIEW_LABELS, {OM_K_STATE}, POINT, OM_LABEL_REGION, 3.4f, 99, 3, 9, 6, 13, 0, 0, 0xb5b5c6, true, false, 0, 0},
@@ -160,12 +162,13 @@ static void at_symbol(maker *m, const class *c, const candidate *k, om_label l) 
     const float x = (float)(k->x + u.x * k->unit), y = (float)(k->y + u.y * k->unit), r = l.size / 2;
     if (outside(m, x, y)) return;
     const box b = {x - r, y - r, x + r, y + r, 0};
-    if (taken(m, &b)) return;                                          /* also when a region next to it has the same place */
+    const bool poi = c->layer == OM_L_POIS;
+    const float a = poi ? r * 1.5f : r;                                /* not shoulder to shoulder */
+    if (taken(m, &(box){x - a, y - a, x + a, y + a, 0})) return;                                          /* also when a region next to it has the same place */
     occupy(m, &b);
-    l.symbol = c->symbol;
+    l.symbol = poi ? (om_symbol)(k->f->kind - 1) : c->symbol;
     l.width = l.height = l.size;
     const char *name = l.text;
-    l.text = "";
     put(m, &l, 0, x, y);
     if (!name || !*name || m->zoom < c->least || m->failed || m->out->count >= MOST) return;
     l = (om_label){.kind = OM_LABEL_SYMBOL_NAME, .color = c->color, .opacity = 1, .size = 10.5f, .text = name};
@@ -277,7 +280,8 @@ static int by_amount(const void *a, const void *b) {
     if (p->f->amount != q->f->amount) return p->f->amount > q->f->amount ? -1 : 1;
     return p < q ? -1 : p > q;
 }
-static bool wants(const class *c, const om_feature *f, bool regions) {
+static bool wants(const class *c, const om_feature *f, bool regions, uint32_t show) {
+    if (c->layer == OM_L_POIS) return f->level == (uint8_t)c->most && om_symbol_layer((om_symbol)(f->kind - 1)) & show;
     if (c->kinds[0]) {
         bool ok = false;
         for (int32_t i = 0; i < 4 && c->kinds[i] && c->kinds[i] != 255; ++i) ok |= c->kinds[i] == f->kind;
@@ -312,7 +316,7 @@ static void place_all(maker *m, uint32_t show, const om_founds *founds, const in
             }
             const om_feature *first = f->tile->features + f->tile->layers[c->layer].first;
             for (uint32_t k = 0; k < f->tile->layers[c->layer].count; ++k) {
-                if (!wants(c, &first[k], z >= OM_OVERVIEW_ONLY) || (c->shape != SYMBOL && (c->shape == SHIELD ? first[k].ref : first[k].name) < 0)) continue;
+                if (!wants(c, &first[k], z >= OM_OVERVIEW_ONLY, show) || (c->shape != SYMBOL && (c->shape == SHIELD ? first[k].ref : first[k].name) < 0)) continue;
                 if (n == room) {
                     candidate *more = realloc(all, (room *= 2) * sizeof *all);
                     if (!more) { m->failed = true; free(all); return; }

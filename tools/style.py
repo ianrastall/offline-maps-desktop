@@ -105,7 +105,7 @@ for l in style['layers']:
         stops(p.get('line-width', 1)) if line else (1, []), stops(p.get(l['type'] + '-opacity')), p.get('line-dasharray'), cap, t[0], False)
 
 # Layers and kinds that only names use
-for s in 'place_labels street_labels street_labels_points water_lines_labels water_polygons_labels streets_polygons_labels addresses public_transport public_land_labels stations overview_places overview_labels'.split(): number(s, layers)
+for s in 'place_labels street_labels street_labels_points water_lines_labels water_polygons_labels streets_polygons_labels addresses public_transport public_land_labels stations pois overview_places overview_labels'.split(): number(s, layers)
 for k in ('capital state_capital city town village hamlet suburb quarter neighbourhood motorway trunk primary secondary tertiary residential unclassified living_street pedestrian '
           'minor major fuel charging_station shelter drinking_water camp_site toilets '
           'track river canal stream ditch glacier station halt aerodrome bus_stop tram_stop motorway_junction country state').split(): number(k, kinds)

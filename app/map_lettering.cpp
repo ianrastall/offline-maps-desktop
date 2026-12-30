@@ -1,25 +1,171 @@
 #include "map_lettering.hpp"
+#include "marks.hpp"
+#include <QCoreApplication>
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>
 #include <cmath>
 
+QString symbolName(om_symbol symbol) {
+    static const char *const names[OM_SYMBOL_COUNT] = {QT_TRANSLATE_NOOP("Symbols", "Fuel"), QT_TRANSLATE_NOOP("Symbols", "Charging"), QT_TRANSLATE_NOOP("Symbols", "Shelter"),
+        QT_TRANSLATE_NOOP("Symbols", "Drinking water"), QT_TRANSLATE_NOOP("Symbols", "Campground"), QT_TRANSLATE_NOOP("Symbols", "Toilets"),
+        QT_TRANSLATE_NOOP("Symbols", "Restaurant"), QT_TRANSLATE_NOOP("Symbols", "Café"), QT_TRANSLATE_NOOP("Symbols", "Bar"), QT_TRANSLATE_NOOP("Symbols", "Groceries"),
+        QT_TRANSLATE_NOOP("Symbols", "Other shop"), QT_TRANSLATE_NOOP("Symbols", "Sight or monument"), QT_TRANSLATE_NOOP("Symbols", "Viewpoint"),
+        QT_TRANSLATE_NOOP("Symbols", "Theater or cinema"), QT_TRANSLATE_NOOP("Symbols", "Place of worship"), QT_TRANSLATE_NOOP("Symbols", "Church"),
+        QT_TRANSLATE_NOOP("Symbols", "Mosque"), QT_TRANSLATE_NOOP("Symbols", "Synagogue"), QT_TRANSLATE_NOOP("Symbols", "Buddhist temple"),
+        QT_TRANSLATE_NOOP("Symbols", "Hotel"), QT_TRANSLATE_NOOP("Symbols", "Hospital or doctor"), QT_TRANSLATE_NOOP("Symbols", "Pharmacy"), QT_TRANSLATE_NOOP("Symbols", "Bank or ATM"),
+        QT_TRANSLATE_NOOP("Symbols", "Post office"), QT_TRANSLATE_NOOP("Symbols", "Police"), QT_TRANSLATE_NOOP("Symbols", "School or library")};
+    return QCoreApplication::translate("Symbols", names[symbol]);
+}
+
 // A disc with a picture in it, 32 across
 void drawSymbol(QPainter &p, om_symbol symbol, const QRectF &at) {
-    static const QRgb fills[OM_SYMBOL_COUNT] = {0xfffbbf24, 0xff15803d, 0xff92400e, 0xff0369a1, 0xff166534, 0xff475569};
+    constexpr QRgb food = 0xffc2570c, shop = 0xff2563c9, sight = 0xff8543c4, slate = 0xff566479;
+    static const QRgb fills[OM_SYMBOL_COUNT] = {0xfffbbf24, 0xff15803d, 0xff92400e, 0xff0369a1, 0xff166534, 0xff475569, food, food, food, shop, shop,
+        sight, sight, sight, sight, sight, sight, sight, sight, 0xffb83280, 0xffd12d2d, 0xffd12d2d, slate, slate, slate, slate};
+    const bool quiet = symbol >= OM_SYMBOL_RESTAURANT;                  // there are many of these
     const QColor fill = QColor::fromRgb(fills[symbol]), ink(symbol == OM_SYMBOL_FUEL ? Qt::black : Qt::white);
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
     p.translate(at.topLeft());
     p.scale(at.width() / 32, at.height() / 32);
-    p.setPen(QPen(Qt::white, 2));
+    p.setPen(quiet ? QPen(QColor(0, 0, 0, 170), 1.6) : QPen(Qt::white, 2));
     p.setBrush(fill);
     p.drawEllipse(QPointF(16, 16), 14.5, 14.5);
     p.setPen(Qt::NoPen);
     p.setBrush(ink);
     const QPen thick(ink, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     QPainterPath path;
+    const auto stroke = [&](qreal width) { p.strokePath(path, QPen(ink, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)); path.clear(); };
+    const auto line = [&](std::initializer_list<QPointF> points) { bool first = true; for (QPointF q : points) { if (first) path.moveTo(q); else path.lineTo(q); first = false; } };
     switch (symbol) {
+        case OM_SYMBOL_RESTAURANT:
+            line({{9.5, 7.5}, {9.5, 12.5}, {12, 14.5}, {14.5, 12.5}, {14.5, 7.5}});
+            line({{12, 7.5}, {12, 25}});
+            stroke(1.7);
+            path.moveTo(20, 25); path.lineTo(20, 7.5); path.cubicTo(24, 10, 24, 15, 22.6, 17.5); path.lineTo(20, 17.5);
+            p.fillPath(path, ink);
+            stroke(1.7);
+            break;
+        case OM_SYMBOL_CAFE:
+            path.moveTo(8, 11); path.lineTo(20, 11); path.lineTo(20, 16.5); path.cubicTo(20, 21.5, 8, 21.5, 8, 16.5); path.closeSubpath();
+            p.fillPath(path, ink);
+            path.clear();
+            path.moveTo(20, 12.5); path.cubicTo(25.5, 11.5, 25.5, 18, 19.5, 17.5);
+            line({{8, 23.5}, {20, 23.5}});
+            stroke(1.8);
+            break;
+        case OM_SYMBOL_BAR:
+            line({{8.5, 9}, {23.5, 9}, {16, 17.5}, {8.5, 9}});
+            p.fillPath(path, ink);
+            line({{16, 17}, {16, 24}});
+            line({{11.5, 24}, {20.5, 24}});
+            stroke(1.9);
+            break;
+        case OM_SYMBOL_GROCERY:
+            line({{7, 9}, {10, 9}, {12.5, 19}, {22, 19}, {24.2, 12}, {11, 12}});
+            stroke(1.9);
+            p.drawEllipse(QPointF(14, 23), 1.7, 1.7);
+            p.drawEllipse(QPointF(20.8, 23), 1.7, 1.7);
+            break;
+        case OM_SYMBOL_SHOP:
+            p.drawRoundedRect(QRectF(9, 12.5, 14, 11.5), 1.2, 1.2);
+            path.moveTo(12.5, 13); path.cubicTo(12.5, 6, 19.5, 6, 19.5, 13);
+            stroke(1.9);
+            break;
+        case OM_SYMBOL_SIGHT:
+            line({{16, 7}, {24.5, 12.5}, {7.5, 12.5}, {16, 7}});
+            p.fillPath(path, ink);
+            path.clear();
+            for (qreal x : {10.0, 14.6, 19.2}) p.drawRect(QRectF(x, 14, 2.8, 7));
+            p.drawRect(QRectF(7.8, 22, 16.4, 2.4));
+            break;
+        case OM_SYMBOL_VIEWPOINT:
+            path.moveTo(6.5, 16); path.cubicTo(11, 8.5, 21, 8.5, 25.5, 16); path.cubicTo(21, 23.5, 11, 23.5, 6.5, 16);
+            stroke(2);
+            p.drawEllipse(QPointF(16, 16), 3.6, 3.6);
+            break;
+        case OM_SYMBOL_THEATRE:
+            path.moveTo(9, 8.5); path.cubicTo(13, 10, 19, 10, 23, 8.5); path.cubicTo(23.5, 17, 22, 22, 16, 25); path.cubicTo(10, 22, 8.5, 17, 9, 8.5);
+            p.fillPath(path, ink);
+            path.clear();
+            p.setBrush(fill);
+            p.drawEllipse(QPointF(12.9, 13.6), 1.6, 1.2);
+            p.drawEllipse(QPointF(19.1, 13.6), 1.6, 1.2);
+            path.moveTo(12, 17.3); path.cubicTo(14, 21.2, 18, 21.2, 20, 17.3); path.closeSubpath();
+            p.fillPath(path, fill);
+            break;
+        case OM_SYMBOL_WORSHIP:                                         // a candle, for any other faith
+            p.drawRoundedRect(QRectF(13, 15.5, 6, 9), .8, .8);
+            path.moveTo(16, 6.5); path.cubicTo(19.8, 11, 18.5, 13.8, 16, 13.8); path.cubicTo(13.5, 13.8, 12.2, 11, 16, 6.5);
+            p.fillPath(path, ink);
+            break;
+        case OM_SYMBOL_CROSS:
+            p.drawRect(QRectF(14.5, 7, 3, 18));
+            p.drawRect(QRectF(10.5, 11.5, 11, 3));
+            break;
+        case OM_SYMBOL_CRESCENT: {
+            QPainterPath cut;
+            path.addEllipse(QPointF(14.8, 16), 7.8, 7.8);
+            cut.addEllipse(QPointF(17.6, 16), 6.3, 6.3);
+            p.fillPath(path.subtracted(cut), ink);
+            drawStar(p, QPointF(20.3, 16), 3.4, ink);
+            break;
+        }
+        case OM_SYMBOL_STAR_OF_DAVID:
+            for (qreal up : {-1.0, 1.0}) line({{16, 16 + up * 8.6}, {16 + 7.45, 16 - up * 4.3}, {16 - 7.45, 16 - up * 4.3}, {16, 16 + up * 8.6}});
+            stroke(1.7);
+            break;
+        case OM_SYMBOL_WHEEL:
+            path.addEllipse(QPointF(16, 16), 7.8, 7.8);
+            for (int i = 0; i < 4; ++i) { const QPointF d(std::cos(i * .785398) * 7.8, std::sin(i * .785398) * 7.8); line({QPointF(16, 16) - d, QPointF(16, 16) + d}); }
+            stroke(1.5);
+            break;
+        case OM_SYMBOL_HOTEL:
+            line({{7.5, 9.5}, {7.5, 23}});
+            line({{7.5, 19.5}, {24.5, 19.5}});
+            line({{24.5, 23}, {24.5, 17}});
+            stroke(2);
+            p.drawEllipse(QPointF(11.3, 15), 2.3, 2.3);
+            p.drawRoundedRect(QRectF(14.8, 12.6, 9.7, 5.4), 1.8, 1.8);
+            break;
+        case OM_SYMBOL_HOSPITAL:
+            p.drawRect(QRectF(13.6, 8, 4.8, 16));
+            p.drawRect(QRectF(8, 13.6, 16, 4.8));
+            break;
+        case OM_SYMBOL_PHARMACY:
+            p.translate(16, 16);
+            p.rotate(-45);
+            path.addRoundedRect(QRectF(-9, -4.3, 18, 8.6), 4.3, 4.3);
+            p.setClipRect(QRectF(-10, -6, 10, 12));
+            p.fillPath(path, ink);
+            p.setClipping(false);
+            stroke(1.8);
+            break;
+        case OM_SYMBOL_BANK:
+            p.drawRoundedRect(QRectF(7, 10.5, 18, 11), 1.2, 1.2);
+            p.setBrush(fill);
+            p.drawEllipse(QPointF(16, 16), 3, 3);
+            p.drawEllipse(QPointF(10, 16), 1, 1);
+            p.drawEllipse(QPointF(22, 16), 1, 1);
+            break;
+        case OM_SYMBOL_POST:
+            p.drawRoundedRect(QRectF(7.5, 10, 17, 12), 1, 1);
+            line({{7.8, 11}, {16, 17.3}, {24.2, 11}});
+            p.strokePath(path, QPen(fill, 1.8, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+            break;
+        case OM_SYMBOL_POLICE:
+            path.moveTo(16, 7); path.cubicTo(18.5, 9, 21, 9.6, 23.5, 9.6); path.cubicTo(24, 17, 21.5, 22, 16, 25); path.cubicTo(10.5, 22, 8, 17, 8.5, 9.6); path.cubicTo(11, 9.6, 13.5, 9, 16, 7);
+            p.fillPath(path, ink);
+            drawStar(p, QPointF(16, 15.8), 4.8, fill);
+            break;
+        case OM_SYMBOL_SCHOOL:
+            line({{16, 8.5}, {26, 13.2}, {16, 18}, {6, 13.2}, {16, 8.5}});
+            p.fillPath(path, ink);
+            path.clear();
+            path.moveTo(10.5, 16.8); path.lineTo(10.5, 20.5); path.cubicTo(12.5, 23.3, 19.5, 23.3, 21.5, 20.5); path.lineTo(21.5, 16.8); path.lineTo(16, 19.6); path.closeSubpath();
+            p.fillPath(path, ink);
+            break;
         case OM_SYMBOL_FUEL:
             p.drawRoundedRect(QRectF(9.5, 8, 9, 16), 1.2, 1.2);
             p.fillRect(QRectF(11.3, 10, 5.4, 4.4), fill);

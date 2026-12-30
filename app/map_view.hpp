@@ -25,6 +25,7 @@ protected:
 private:
     void paintPlaces(QPainter &p);
     qint64 savedAt(QPointF at) const;                    // the star there, or 0
+    const MapModel::Name *symbolAt(QPointF at) const;    // or none
     MapModel &model_;
     PlacesModel &places_;
     std::vector<Spot> stars_;

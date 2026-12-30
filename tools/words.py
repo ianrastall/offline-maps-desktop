@@ -30,8 +30,16 @@ out += [f'    {{{ord(c):#06x}, {q(folds[c])}, {q(typed.get(c, folds[c]))}}},' fo
 rows = []
 for block in (b for f in ('regions_data.rs', 'package.rs') for b in (source / f).read_text('utf-8').split(': Region = Region {')[1:]):          # Illinois came first and is by itself
     get = lambda name: json.loads(re.search(r'\b' + name + r':\s*("(?:[^"\\]|\\.)*")', block).group(1))
-    rows.append((get('id'), get('name'), get('country')))
+    number = lambda name: float(re.search(r'\b' + name + r':\s*(-?[\d_.]+)', block).group(1).replace('_', ''))
+    points = re.findall(r'\((-?[\d.]+), (-?[\d.]+)\)', block[block.index('required_points'):block.index('country:')])
+    assert 1 <= len(points) <= 5 and get('package_url').startswith(('https://download.geofabrik.de/', 'https://github.com/ianrastall/offline-maps/releases/download/regions/')), get('id')
+    # Since December 2026 each map of Geofabrik is in a folder of its own.
+    url = re.sub(r'^(https://download\.geofabrik\.de/.*/)([^/]+)(-shortbread-1\.0\.mbtiles)$', r'\1\2/\2\3', get('package_url'))
+    rows.append((get('id'), get('name'), get('country'), get('continent'), url, int(number('package_bytes')),
+                 [number(k) for k in ('west', 'south', 'east', 'north')], points))
 assert len({r[0] for r in rows}) == len(rows) > 500
-out = ['/* Made by tools/words.py. */', 'static const struct { const char *id, *name, *country; } regions[] = {'] + [f'    {{{", ".join(map(q, r))}}},' for r in sorted(rows)]
+out = ['/* Made by tools/words.py. */', '/* `outer`: what the map must lie in (west, south, east, north); `points`: what it must reach (longitude, latitude) */',
+       'static const struct { const char *id, *name, *country, *continent, *url; int64_t bytes; double outer[4]; int32_t count; double points[5][2]; } regions[] = {']
+out += [f'    {{{", ".join(map(q, r[:5]))}, {r[5]}, {{{", ".join(f"{x:.10g}" for x in r[6])}}}, {len(r[7])}, {{{", ".join(f"{{{a}, {b}}}" for a, b in r[7])}}}}},' for r in sorted(rows)]
 (root / 'core/regions.inc').write_text('\n'.join(out + ['};', '']), 'utf-8', newline='\n')
 print(len(pairs), 'abbreviations,', len(kinds), 'kinds,', len(folds), 'letters,', len(rows), 'regions')

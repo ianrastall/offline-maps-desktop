@@ -34,6 +34,7 @@ public:
     ~MapModel() override;
 
     void open(const QString &overview, const QString &folder);
+    void reopen(const om_offer &changed);                        // this map was replaced or added; what is seen stays if it lies elsewhere
     bool ready() const { return map_ != nullptr; }
     bool failed() const { return failed_; }
     int regions() const { return map_ ? om_region_count(map_.get()) : 0; }
@@ -74,6 +75,7 @@ private:
     struct Key { int z, x, y, size, step; uint32_t show; auto operator<=>(const Key &) const = default; };
     struct Kept { std::shared_ptr<const Picture> picture; quint64 turn; };
     using Flag = std::shared_ptr<std::atomic<bool>>;
+    void load();
     void place(om_point world, double zoom);
     void refresh();
     void name();
@@ -87,6 +89,9 @@ private:
     QString folder_;
     bool failed_ = false;
     int opening_ = 0;
+    QByteArray overview_;
+    bool reopening_ = false;
+    bool keep_ = false;                                          // the pictures, while opening again
     QThreadPool pool_, namers_;
     QSizeF size_{800, 600};
     qreal ratio_ = 1;

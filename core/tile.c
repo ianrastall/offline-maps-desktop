@@ -1,51 +1,17 @@
 /* Reads a vector tile (Mapbox Vector Tile 2) in the Shortbread schema, or one of the overview. */
 #include "internal.h"
+#include "pbf.h"
 #include <intrin.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct reader { const uint8_t *p, *end; bool bad; } reader;
-typedef struct slice { const uint8_t *p; size_t n; } slice;
-
-static bool more(const reader *r) { return r->p < r->end && !r->bad; }
-static uint64_t number64(reader *r) {
-    uint64_t v = 0;
-    for (int32_t shift = 0; shift < 70 && r->p < r->end; shift += 7) {
-        const uint8_t c = *r->p++;
-        if (shift < 64) v |= (uint64_t)(c & 127) << shift;
-        if (c < 128) return v;
-    }
-    r->bad = true;
-    return 0;
-}
-static uint32_t number(reader *r) {
-    if (r->p < r->end && *r->p < 128) return *r->p++;
-    return (uint32_t)number64(r);
-}
-static uint32_t delta(reader *r) { const uint32_t v = number(r); return v >> 1 ^ (0u - (v & 1)); }
-static reader child(reader *r) {
-    const uint64_t n = number64(r);
-    if (r->bad || n > (size_t)(r->end - r->p)) { r->bad = true; return (reader){.p = r->end, .end = r->end}; }
-    r->p += n;
-    return (reader){.p = r->p - n, .end = r->p};
-}
-static slice words(reader *r) { const reader c = child(r); return (slice){c.p, (size_t)(c.end - c.p)}; }
-static void skip(reader *r, uint32_t tag) {
-    const uint32_t kind = tag & 7;
-    if (kind == 0) number64(r);
-    else if (kind == 2) child(r);
-    else if (kind == 1 || kind == 5) {
-        const ptrdiff_t n = kind == 1 ? 8 : 4;
-        if (r->end - r->p < n) r->bad = true; else r->p += n;
-    } else r->bad = true;
-}
-static bool is(slice s, const char *t) { return s.n == strlen(t) && memcmp(s.p, t, s.n) == 0; }
-
 /* What the keys mean to us */
 typedef enum key { K_OTHER, K_KIND, K_NAME, K_NAME_EN, K_REF, K_NUMBER, K_POPULATION, K_AREA, K_RANK, K_LEVEL, K_TUNNEL, K_BRIDGE, K_LINK, K_SERVICE,
-    K_BICYCLE, K_DISPUTED, K_MARITIME, K_IATA, K_REGION, K_CAPITAL, K_ACCESS, K_COUNT } key;
+    K_BICYCLE, K_DISPUTED, K_MARITIME, K_IATA, K_REGION, K_CAPITAL, K_ACCESS, K_RELIGION, K_SHOP, K_AMENITY, K_TOURISM,
+    K_HISTORIC, K_LEISURE, K_MAN_MADE, K_COUNT } key;
 static const char *const key_names[] = {"", "kind", "name", "name_en", "ref", "housenumber", "population", "way_area", "rank", "admin_level", "tunnel", "bridge", "link", "service",
-    "bicycle", "disputed", "maritime", "iata", "region", "capital", "access"};
+    "bicycle", "disputed", "maritime", "iata", "region", "capital", "access", "religion", "shop", "amenity", "tourism",
+    "historic", "leisure", "man_made"};
 typedef struct value { slice text; double amount; int32_t kept; int16_t kind; bool yes, inside; } value;     /* kept: where the copy is, or -1 */
 
 typedef struct maker {
@@ -176,7 +142,7 @@ static om_status read_layer(maker *m, reader layer, int32_t which) {
         if (tag != 18) { skip(&r, tag); continue; }
         reader f = child(&r), geometry = {0};
         om_feature out = {.name = -1, .ref = -1, .first = (uint32_t)t->part_count};
-        value *name = NULL, *english = NULL, *ref = NULL;
+        value *name = NULL, *english = NULL, *ref = NULL, *religion = NULL;
         while (more(&f)) {
             const uint32_t field = number(&f);
             if (field == 18) {
@@ -193,7 +159,7 @@ static om_status read_layer(maker *m, reader layer, int32_t which) {
                         case K_NAME: name = v; break;
                         case K_NAME_EN: english = v; break;
                         case K_REF: ref = v; break;
-                        case K_NUMBER: name = v; break;
+                        case K_NUMBER: if (which != OM_L_POIS) name = v; break;        /* a shop has one too, but it is not its name */
                         case K_POPULATION: case K_AREA: case K_RANK: out.amount = (float)v->amount; break;
                         case K_LEVEL: out.level = (uint8_t)(v->text.n ? v->text.p[0] - '0' : v->amount); break;
                         case K_TUNNEL: if (v->yes) out.flags |= OM_F_TUNNEL; break;
@@ -204,6 +170,12 @@ static om_status read_layer(maker *m, reader layer, int32_t which) {
                         case K_DISPUTED: if (v->yes) out.flags |= OM_F_DISPUTED; break;
                         case K_MARITIME: if (v->yes) out.flags |= OM_F_MARITIME; break;
                         case K_IATA: out.airport = true; break;
+                        case K_RELIGION: religion = v; break;
+                        case K_SHOP: case K_AMENITY: case K_TOURISM: case K_HISTORIC: case K_LEISURE: case K_MAN_MADE:
+                            if (which != OM_L_POIS || !v->text.n || is(v->text, "vacant")) break;
+                            if (v->kind < 0) v->kind = (int16_t)om_poi_find(v->text.p, v->text.n);
+                            om_poi_take(v->kind, m->keys[k] == K_SHOP, false, &out.kind, &out.level);
+                            break;
                         case K_REGION: out.inside = v->inside; break;
                         case K_CAPITAL: if (!is(v->text, "none")) out.kind = is(v->text, "country") ? OM_K_CAPITAL : OM_K_STATE_CAPITAL; break;
                         default: break;
@@ -216,6 +188,10 @@ static om_status read_layer(maker *m, reader layer, int32_t which) {
         }
         if (f.bad) return OM_ERR_FORMAT;
         if (out.type < 1 || out.type > 3) continue;
+        if (which == OM_L_POIS) {
+            if (!out.kind) continue;                                   /* most of them */
+            if (religion && religion->text.n) om_poi_take(om_poi_find(religion->text.p, religion->text.n), false, true, &out.kind, &out.level);
+        }
         const om_status s = read_shape(m, geometry, (int32_t)extent);
         if (s == OM_ERR_MEMORY) return s;
         if (s != OM_OK) {                                              /* one broken shape does not spoil the rest */
