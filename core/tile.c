@@ -67,6 +67,8 @@ static bool any_installed(const maker *m, slice s) {
     return false;
 }
 
+/* A file may say anything. What makes no sense is nothing. */
+static double within(double v, double least, double most) { return v >= least && v <= most ? v : 0; }
 static bool read_value(maker *m, reader v) {
     value w = {.kept = -1, .kind = -1};
     while (more(&v)) {
@@ -160,8 +162,8 @@ static om_status read_layer(maker *m, reader layer, int32_t which) {
                         case K_NAME_EN: english = v; break;
                         case K_REF: ref = v; break;
                         case K_NUMBER: if (which != OM_L_POIS) name = v; break;        /* a shop has one too, but it is not its name */
-                        case K_POPULATION: case K_AREA: case K_RANK: out.amount = (float)v->amount; break;
-                        case K_LEVEL: out.level = (uint8_t)(v->text.n ? v->text.p[0] - '0' : v->amount); break;
+                        case K_POPULATION: case K_AREA: case K_RANK: out.amount = (float)within(v->amount, -1e30, 1e30); break;
+                        case K_LEVEL: out.level = v->text.n ? (uint8_t)(v->text.p[0] - '0') : (uint8_t)within(v->amount, 0, 255); break;
                         case K_TUNNEL: if (v->yes) out.flags |= OM_F_TUNNEL; break;
                         case K_BRIDGE: if (v->yes) out.flags |= OM_F_BRIDGE; break;
                         case K_LINK: if (v->yes) out.flags |= OM_F_LINK; break;

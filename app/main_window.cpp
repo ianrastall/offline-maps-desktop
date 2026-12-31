@@ -57,7 +57,7 @@ private:
 
 MainWindow::MainWindow(MapModel &model, SearchModel &search, PlacesModel &places, MapsModel &maps, Settings &settings, const QString &overview, const Original &original)
     : model_(model), search_(search), places_(places), maps_(maps), settings_(settings), overview_(overview), miles_(original.miles) {
-    setWindowTitle(tr("Offline Maps C17"));
+    setWindowTitle(tr("Offline Maps"));
     setMinimumSize(560, 420);
     auto *all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0);

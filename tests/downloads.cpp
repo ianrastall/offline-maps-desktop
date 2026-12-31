@@ -62,7 +62,7 @@ private:
     void answer(QTcpSocket &s, const QByteArray &all) {
         const QByteArray method = all.split(' ')[0], path = all.split(' ')[1], range = header(all, "range");
         asked.push_back(method + ' ' + path + (range.isEmpty() ? QByteArray() : QByteArray(" " + range)));
-        expect(header(all, "user-agent").startsWith("OfflineMapsC17/") && header(all, "accept-encoding") == "identity", "says what program it is, and wants the file as it is");
+        expect(header(all, "user-agent").startsWith("OfflineMaps/") && header(all, "accept-encoding") == "identity", "says what program it is, and wants the file as it is");
         const auto it = files.find(path);
         const int status = refusing ? refusing : it == files.end() ? 404 : it->second.status;
         if (status != 200) {

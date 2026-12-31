@@ -91,6 +91,20 @@ int main() {
     }
     Settings s(folder.filePath("a/settings.ini"));
     expect(s.text("maps") == QString::fromUtf8("D:/Karten Übersicht") && s.text("zoom").toDouble() == 12.5 && s.text("nothing").isEmpty(), "settings stay");
+    // The folder from when the program had another name comes along, once.
+    {
+        QTemporaryDir old;
+        qputenv("LOCALAPPDATA", old.path().toUtf8());
+        const QDir local(old.path());
+        local.mkpath("Offline Maps C17/Maps");
+        { QFile f(local.filePath("Offline Maps C17/settings.ini")); (void)f.open(QFile::WriteOnly); f.write("[General]\nzoom=5\n"); }
+        const QString here = Settings::defaultFile();
+        expect(here == local.filePath("Offline Maps/settings.ini") && Settings(here).text("zoom") == "5" && !local.exists("Offline Maps C17") && local.exists("Offline Maps/Maps"), "the folder of the old name comes along");
+        local.mkpath("Offline Maps C17");
+        expect(Settings::defaultFile() == here && local.exists("Offline Maps C17"), "but never over the new one");
+        const QString own = QFileInfo(here).path();
+        expect(Settings::moved(local.filePath("Offline Maps C17/Maps"), own) == own + "/Maps" && Settings::moved("G:/Maps", own) == "G:/Maps", "maps in it are found");
+    }
     places(folder.path());
     coordinates();
     if (!failures) puts("Settings as expected");

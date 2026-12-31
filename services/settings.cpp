@@ -2,10 +2,21 @@
 #include <QDir>
 #include <QStandardPaths>
 
+// Up to 0.7.1 the program had another name, and so had its folder, which can hold downloaded maps as well.
+static QString ownFolder(const QDir &local) {
+    const QString now = local.filePath("Offline Maps"), before = local.filePath("Offline Maps C17");
+    return QFileInfo::exists(now) || !QFileInfo::exists(before) || QDir().rename(before, now) ? now : before;
+}
+
 QString Settings::defaultFile() {
     QString folder = qEnvironmentVariable("LOCALAPPDATA");
     if (folder.isEmpty()) folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    return QDir(folder).filePath("Offline Maps C17/settings.ini");
+    return ownFolder(folder) + "/settings.ini";
+}
+
+QString Settings::moved(const QString &path, const QString &own) {
+    const QString before = own + " C17/";
+    return path.startsWith(before, Qt::CaseInsensitive) && !QFileInfo::exists(path) ? own + '/' + path.mid(before.size()) : path;
 }
 
 bool Settings::flag(const char *name, bool otherwise) const {

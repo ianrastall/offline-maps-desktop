@@ -8,6 +8,8 @@ class Settings {
 public:
     explicit Settings(const QString &file) : store_(file, QSettings::IniFormat) {}
     static QString defaultFile();
+    // A path in our folder as it is now, if it is one from when the program had another name
+    static QString moved(const QString &path, const QString &own);
 
     bool flag(const char *name, bool otherwise) const;
     int number(const char *name, int otherwise, int least, int most) const;

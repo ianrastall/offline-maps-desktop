@@ -6,11 +6,11 @@ add_library(offline_maps_vm STATIC ../viewmodels/map_model.cpp ../viewmodels/map
 target_include_directories(offline_maps_vm PUBLIC ../viewmodels ../services)
 target_link_libraries(offline_maps_vm PUBLIC Qt6::Core Qt6::Network offline_maps_core)
 configure_file(icon.rc.in "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" @ONLY)
-qt_add_executable(OfflineMapsC17 WIN32 "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" layers_panel.cpp layers_panel.hpp text_size.hpp main.cpp main_window.cpp main_window.hpp map_lettering.cpp map_lettering.hpp
+qt_add_executable(OfflineMaps WIN32 "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" layers_panel.cpp layers_panel.hpp text_size.hpp main.cpp main_window.cpp main_window.hpp map_lettering.cpp map_lettering.hpp
     map_view.cpp map_view.hpp maps_window.cpp maps_window.hpp marks.hpp placement.hpp search_panel.cpp search_panel.hpp smoke.cpp smoke.hpp theme.hpp)
-target_link_libraries(OfflineMapsC17 PRIVATE offline_maps_vm Qt6::Widgets shell32)
+target_link_libraries(OfflineMaps PRIVATE offline_maps_vm Qt6::Widgets shell32)
 if(MSVC)
-    foreach(t offline_maps_vm OfflineMapsC17)
+    foreach(t offline_maps_vm OfflineMaps)
         target_compile_options(${t} PRIVATE /utf-8 /W4 /permissive- /Zc:__cplusplus)
     endforeach()
 endif()
@@ -32,7 +32,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME services.downloads COMMAND downloads_test "${CMAKE_SOURCE_DIR}")
     foreach(t screen screen-150 screen-small)
-        add_test(NAME app.${t} COMMAND OfflineMapsC17 --smoke-test "${CMAKE_SOURCE_DIR}/tests/maps" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests")
+        add_test(NAME app.${t} COMMAND OfflineMaps --smoke-test "${CMAKE_SOURCE_DIR}/tests/maps" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests")
     endforeach()
     set_tests_properties(services.settings services.downloads app.screen app.screen-150 app.screen-small PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_FONTDIR=${CMAKE_BINARY_DIR}/fonts;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"

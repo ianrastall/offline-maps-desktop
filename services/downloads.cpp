@@ -29,7 +29,7 @@ bool ofGeofabrik(const QUrl &url) { return url.host() == "download.geofabrik.de"
 
 QNetworkRequest asking(const QUrl &url, int patience) {
     QNetworkRequest r(url);
-    r.setRawHeader("User-Agent", QByteArray("OfflineMapsC17/") + om_version());
+    r.setRawHeader("User-Agent", QByteArray("OfflineMaps/") + om_version());
     r.setRawHeader("Accept-Encoding", "identity");
     r.setRawHeader("Cache-Control", "no-cache");         // or the server answers with what it had last week
     r.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);

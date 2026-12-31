@@ -75,7 +75,13 @@ struct sqlite3 *om_database(const char *file) {
     const bool ok = sqlite3_open_v2(address, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX, NULL) == SQLITE_OK &&
         sqlite3_exec(db, "PRAGMA cache_size=-1024", NULL, NULL, NULL) == SQLITE_OK;
     free(address);
-    if (ok) return db;
+    /* A map may come from anywhere: what its file defines runs no functions that do more than calculate. */
+    if (ok) {
+        sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, (int *)NULL);
+        sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, (int *)NULL);
+        sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 256 << 20);
+        return db;
+    }
     sqlite3_close(db);
     return NULL;
 }

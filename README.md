@@ -1,6 +1,6 @@
-# Offline Maps C17
+# Offline Maps
 
-A map of the world for Windows that needs no internet once your maps are downloaded, down to the street and the house number. It is a new, native version of [Offline Maps](https://github.com/ianrastall/offline-maps), with a C17 core and a C++23 window made with Qt 6, and no browser engine inside. It is an early version, called **Offline Maps C17** so that both can be installed.
+A map of the world for Windows that needs no internet once your maps are downloaded, down to the street and the house number. It is a new, native version of [Offline Maps](https://github.com/ianrastall/offline-maps), with a C17 core and a C++23 window made with Qt 6, and no browser engine inside. It takes the place of the original: its installer asks before it removes that one, and your maps, saved places and settings stay. It cannot yet remove maps, import or export them, or save a picture of the map.
 
 ![Chicago](docs/preview.png)
 
@@ -10,11 +10,11 @@ A map of the world for Windows that needs no internet once your maps are downloa
 
 ## Install
 
-Download `OfflineMapsC17Setup.exe` from the [latest release](https://github.com/ianrastall/offline-maps-c17/releases/latest) and run it. It is for 64-bit Windows 10 or 11, installs for the current user, needs no administrator rights, and adds **Offline Maps C17** to the Start menu. It is not signed, so Windows may warn about it.
+Download `OfflineMapsSetup.exe` from the [latest release](https://github.com/ianrastall/offline-maps-desktop/releases/latest) and run it. It is for 64-bit Windows 10 or 11, installs for the current user, needs no administrator rights, and adds **Offline Maps** to the Start menu. It is not signed, so Windows may warn about it.
 
 It comes with a simple map of the world. For streets, press **Maps…** at the bottom right, choose a country or region and press **Download**. If you already have Offline Maps, its maps are used as they are. All detailed maps together take 140 GB; most countries take far less.
 
-**Downloading** was tested with the real servers on 30 December 2026: maps, addresses and places, terrain, and flood zones and lands, for regions of up to 93 MB, also after an interruption. Much larger maps have not been tried yet. If something goes wrong, please [say so](https://github.com/ianrastall/offline-maps-c17/issues).
+**Downloading** was tested with the real servers on 30 December 2026: maps, addresses and places, terrain, and flood zones and lands, for regions of up to 93 MB, also after an interruption. Much larger maps have not been tried yet. If something goes wrong, please [say so](https://github.com/ianrastall/offline-maps-desktop/issues).
 
 ## What it does
 
@@ -42,7 +42,7 @@ cmake --build --preset windows-msvc-release
 ctest --preset windows-msvc-release
 ```
 
-`tools\preview.ps1` puts a copy that runs by itself into `build\preview`. `installer\build.ps1` builds, tests and makes `OfflineMapsC17Setup.exe` (needs Inno Setup 6). It installs beside Offline Maps and without changing it. `installer\test.ps1` tries installing, updating and removing in a scratch folder. Removing the program keeps settings and saved places. See [HANDOFF.md](HANDOFF.md) for how it fits together.
+`tools\preview.ps1` puts a copy that runs by itself into `build\preview`. `installer\build.ps1` builds, tests and makes `OfflineMapsSetup.exe` (needs Inno Setup 6). `installer\test.ps1` tries installing, updating and removing in a scratch folder. Removing the program keeps settings and saved places. See [HANDOFF.md](HANDOFF.md) for how it fits together.
 
 ## Licence
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(OfflineMaps VERSION 0.7.1 LANGUAGES C CXX)
+project(OfflineMaps VERSION 0.8.0 LANGUAGES C CXX)
 include(CTest)
 option(OFFLINE_MAPS_GUI "Build the Qt desktop preview" ON)
 set(CMAKE_C_STANDARD 17)
@@ -10,6 +10,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC AND MSVC_VERSION GREATER_EQUAL 1952)
     set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "/std:c++23")
+endif()
+# Every program and test is built with what Windows and the compiler offer against memory faults being misused.
+if(MSVC)
+    add_compile_options(/sdl /guard:cf /guard:ehcont)
+    add_link_options(/guard:cf /guard:ehcont /CETCOMPAT)
 endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 

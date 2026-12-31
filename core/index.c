@@ -249,6 +249,7 @@ static bool read_layer(maker *m, reader layer_in, layer which, int32_t zoom, uin
         if (!name.n || !middle(shape, type == 2, &x, &y)) continue;
         if (english.n == name.n && !memcmp(english.p, name.p, name.n)) english.n = 0;
         const double across = (double)(1u << zoom), fx = (tx + (double)x / extent) / across, fy = (ty + (double)y / extent) / across, pi = 3.14159265358979323846;
+        if (!(fabs(fx) < 2 && fabs(fy) < 2)) continue;                  /* on no map */
         entry e = {.ref = -1, .town = -1, .lon = fx * 360 - 180, .lat = atan(sinh(pi * (1 - 2 * fy))) * (180 / pi)};
         if (which == L_PLACES) {
             const int32_t tier = place_tier(what);

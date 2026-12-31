@@ -10,10 +10,11 @@
 #include <shobjidl.h>
 
 int main(int argc, char **argv) {
-    SetCurrentProcessExplicitAppUserModelID(L"Oberon.OfflineMaps.C17");
-    CreateMutexW(nullptr, FALSE, L"Oberon.OfflineMaps.C17");      // tells the installer that it is open
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);      // never from the folder a file was opened in
+    SetCurrentProcessExplicitAppUserModelID(L"Oberon.OfflineMaps");
+    CreateMutexW(nullptr, FALSE, L"Oberon.OfflineMaps");      // tells the installer that it is open
     QApplication app(argc, argv);
-    app.setApplicationName("Offline Maps C17");
+    app.setApplicationName("Offline Maps");
     app.setApplicationVersion(om_version());
     app.setOrganizationName("Oberon");
     applyOberonDark(app);
@@ -40,7 +41,7 @@ int main(int argc, char **argv) {
     else model.world();
     if (smoke >= 0) checkWindow(app, window, model, search, places, settings, args.value(smoke + 1), args.value(smoke + 2), args.value(smoke + 3));
     window.show();
-    const QString chosen = settings.text("maps");
+    const QString chosen = Settings::moved(settings.text("maps"), own.path());
     window.openMaps(smoke >= 0 ? args.value(smoke + 1) : chosen.isEmpty() ? original.folder : chosen);
     return app.exec();
 }

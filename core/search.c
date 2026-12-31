@@ -104,8 +104,10 @@ static om_status make_towns(om_finder *f, region *r, om_stop stop, void *with) {
         const sqlite3_int64 people = sqlite3_column_int64(q, 4);
         t.tier = (uint8_t)sqlite3_column_int(q, 3);
         t.population = people < 0 ? 0 : people > UINT32_MAX ? UINT32_MAX : (uint32_t)people;
-        t.lat = (int32_t)lround(sqlite3_column_double(q, 5) * 1e6);
-        t.lon = (int32_t)lround(sqlite3_column_double(q, 6) * 1e6);
+        const double lat = sqlite3_column_double(q, 5), lon = sqlite3_column_double(q, 6);
+        if (!(fabs(lat) <= 90 && fabs(lon) <= 540)) continue;          /* on no map */
+        t.lat = (int32_t)lround(lat * 1e6);
+        t.lon = (int32_t)lround(lon * 1e6);
         t.length = (uint16_t)length;
         if (n + sizeof t + length > room) {
             unsigned char *more = realloc(all, room *= 2);

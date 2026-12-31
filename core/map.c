@@ -78,7 +78,7 @@ static bool read_source(source *r, const char *folder, om_source what) {
                 const char *number = value_of(bounds, keys[i]);
                 char *end = NULL;
                 at[i] = number ? strtod(number, &end) : 0;
-                ok = number && end != number && isfinite(at[i]);
+                ok = number && end != number && fabs(at[i]) <= 360;
             }
             if (ok) {
                 const om_point low = om_from_degrees(at[0], at[3]), high = om_from_degrees(at[2], at[1]);

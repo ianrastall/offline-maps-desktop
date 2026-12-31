@@ -358,7 +358,7 @@ static void place_all(maker *m, uint32_t show, const om_founds *founds, const in
 om_status om_place_labels(om_map *map, om_view v, om_measure measure, void *measure_with, om_stop stop, void *stop_with, om_labels **labels) {
     if (!labels) return OM_ERR_ARGUMENT;
     *labels = NULL;
-    if (!map || !measure || !(v.width > 0 && v.width <= 16384 && v.height > 0 && v.height <= 16384) || !(v.zoom >= 0 && v.zoom <= 24) || !(v.text == 0 || (v.text >= .5f && v.text <= 3))) return OM_ERR_ARGUMENT;
+    if (!map || !measure || !(v.width > 0 && v.width <= 16384 && v.height > 0 && v.height <= 16384) || !(v.zoom >= 0 && v.zoom <= 24) || !(fabs(v.center.x) <= 8 && fabs(v.center.y) <= 8) || !(v.text == 0 || (v.text >= .5f && v.text <= 3))) return OM_ERR_ARGUMENT;
     maker m = {.width = v.width, .height = v.height, .zoom = (float)v.zoom, .text = v.text ? v.text : 1, .scale = 512 * pow(2, v.zoom), .center = v.center, .measure = measure, .with = measure_with};
     m.columns = (int32_t)ceilf(v.width / CELL);
     m.rows = (int32_t)ceilf(v.height / CELL);

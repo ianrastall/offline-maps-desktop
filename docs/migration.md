@@ -1,6 +1,6 @@
-# From Offline Maps to Offline Maps C17
+# From the original Offline Maps to this one
 
-**From** [Offline Maps](https://github.com/ianrastall/offline-maps) (Windows 0.23.0: WinUI 3, a Rust core, and MapLibre in a WebView2 browser). It stays untouched and installed.
+**From** [Offline Maps](https://github.com/ianrastall/offline-maps) (Windows 0.23.0: WinUI 3, a Rust core, and MapLibre in a WebView2 browser). Its repository stays: the maps are downloaded from there.
 **To** this repository (C17 core, C++23, Qt 6 Widgets, MSVC).
 
 There is no browser inside any more. The core reads the vector tiles and draws them itself; Qt writes the names, so that every script is shaped properly. The maps on disk are the same: nothing is downloaded again, and the map folder is only changed where a map is downloaded or updated.
@@ -22,9 +22,9 @@ The Android app stays in the old repository, with the Rust core it shares.
 1. **The map.** All installed regions and the overview, dark, with names, road signs, scale and coordinates. Mouse, wheel and keyboard. It starts where the original was last, and then remembers its own place. *Done 30 December 2026.*
 2. **Finding.** Search for towns, streets, addresses and places with the indexes that are already on disk, and the saved places. *Done 30 December 2026.*
 3. **What lies on the map.** Fuel, charging and outdoor places, terrain shading, contour lines, flood zones, public lands. Each has a switch under **Layers**. *Done 30 December 2026, before step 2. Symbols for food, shops, sights, hotels and services followed in 0.4.0.*
-4. **Installable.** Notices, per-user installer with its own Start entry **Offline Maps C17**. *Done 30 December 2026; the size of the text followed in 0.7.0.*
+4. **Installable.** Notices, per-user installer with its own Start entry **Offline Maps**. *Done 30 December 2026; the size of the text followed in 0.7.0.*
 5. **Looking after maps.** Downloads and updates of the detailed maps with their search, and of terrain, stations, addresses, flood zones and lands: *built and tried with real downloads of small regions 30 December 2026.* Then: removing maps; import and export; saving a map picture.
-6. **Replacing the original.** Only once steps 2 to 5 are done.
+6. **Replacing the original.** Since 0.8.0 this one has the plain name, and its installer removes the original after asking. *Done 30 December 2026, before the rest of step 5.*
 
 ## Different on purpose or not there yet
 
