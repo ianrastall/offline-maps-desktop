@@ -1,6 +1,6 @@
 # Handoff
 
-**State** 30 December 2026: version 0.7.0, steps 1 to 4 of [the plan](docs/migration.md) and the downloads of step 5. It is committed locally and installed on this computer beside the original. Nothing is published. Release and Debug 7/7.
+**State** 30 December 2026: version 0.7.0, steps 1 to 4 of [the plan](docs/migration.md) and the downloads of step 5. It is published at <https://github.com/ianrastall/offline-maps-c17>. The original at <https://github.com/ianrastall/offline-maps> also serves the places, flood zones, lands and some of the maps: its releases `extras`, `overlays` and those of the maps must stay. Release and Debug 7/7.
 
 ## How it fits together
 
@@ -25,7 +25,7 @@
 - `near` is a macro of `windows.h`; hence `om_hit.within`.
 - Letters are compared with the ICU of Windows (`icu.dll`, from Windows 10 1903).
 - Map packages are opened with `immutable=1` through the SQLite in Windows (`winsqlite3`): no locks, no writing. Keep it so. Only `store.c` and `downloads.cpp` write into the map folder. Test them with folders of their own, never with the maps of the user. Another program, such as a virus scanner, may have a new file open for a moment: `files_windows.c` tries again for half a second.
-- On 30 December 2026 Geofabrik answered 403 for every map file from this connection, though its pages list them; why is not known. The program then asks once, says so, and does not try the others. **Nothing real was downloaded with it yet**, of any kind: GitHub and Mapterhorn were only asked about files.
+- On 30 December 2026 Geofabrik answered 403 for every map file on the connection used for testing, though its pages list them; why is not known. The program then asks once, says so, and does not try the others. **Nothing real was downloaded with it yet**, of any kind: GitHub and Mapterhorn were only asked about files.
 - Since December 2026 each map of Geofabrik is in a folder of its own; `tools/words.py` changes the addresses.
 - `downloads_test <source folder> --ask mc us-co` asks the real servers and downloads nothing; `--here <map folder>` does so for the terrain, flood zones and lands that are in that folder.
 - Our index of ten maps has the same entries as that of the original. Of three long streets or streams in Delaware it takes another point, and of a few words "I" in Greece and Cyprus it notes "interstate" differently.

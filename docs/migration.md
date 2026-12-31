@@ -1,13 +1,13 @@
-# Offline Maps on Oberon
+# From Offline Maps to Offline Maps C17
 
-**From** `D:\jupiter\offline-maps` (Windows 0.23.0: WinUI 3, a Rust core, and MapLibre in a WebView2 browser). It stays untouched and installed.
-**To** `D:\oberon\offline-maps` (C17 core, C++23, Qt 6 Widgets, MSVC).
+**From** [Offline Maps](https://github.com/ianrastall/offline-maps) (Windows 0.23.0: WinUI 3, a Rust core, and MapLibre in a WebView2 browser). It stays untouched and installed.
+**To** this repository (C17 core, C++23, Qt 6 Widgets, MSVC).
 
 There is no browser inside any more. The core reads the vector tiles and draws them itself; Qt writes the names, so that every script is shaped properly. The maps on disk are the same: nothing is downloaded again, and the map folder is only changed where a map is downloaded or updated.
 
 The Android app stays in the old repository, with the Rust core it shares.
 
-| Original | Oberon | State |
+| Original | Here | State |
 | --- | --- | --- |
 | `store.rs`, `mbtiles.rs`, `mvt.rs`, `merge.rs` | `core/map.c`, `files_windows.c`, `tile.c`, `inflate.c` | Done for reading |
 | `web/map.js` with MapLibre, `offline-maps-dark.json` | `core/draw.c`, `raster.c`, `labels.c`, `style.inc` (made by `tools/style.py`) | Done, except what is listed below |
@@ -31,7 +31,7 @@ The Android app stays in the old repository, with the Rust core it shares.
 - Towns come from lists of our own, so they appear while typing. Results say in which region or country a town is, where that is certain.
 - "Main Street Clinton" puts streets of that name in Clinton first, and "Springfield Illinois" is understood.
 - Saved places are kept in a file of our own. Those of the original are taken over, also later ones; it does not get to know of ours.
-- Dark only, as all of Oberon.
+- Dark only.
 - Names along a street are straight and stand where the street is; MapLibre bends them.
 - No hatching on danger areas, prisons and building sites, no arrows for one-way streets.
 - Long road signs such as "EJE CENTRAL" wait until zoom 13.5, or they would cover a city.

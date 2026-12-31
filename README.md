@@ -1,12 +1,22 @@
 # Offline Maps C17
 
-A map of the world that needs no internet, down to the street and the house number. A native preview of Offline Maps on the [Oberon](../README.md) stack: C17 core, C++23 view model, Qt 6 window. No browser engine inside.
+A map of the world for Windows that needs no internet once your maps are downloaded, down to the street and the house number. It is a new, native version of [Offline Maps](https://github.com/ianrastall/offline-maps), with a C17 core and a C++23 window made with Qt 6, and no browser engine inside. It is an early version, called **Offline Maps C17** so that both can be installed.
 
 ![Chicago](docs/preview.png)
 
 ![Boulder, Colorado, with all layers](docs/layers.png)
 
 ![A search for Main Street in Louisville](docs/search.png)
+
+## Install
+
+Download `OfflineMapsC17Setup.exe` from the [latest release](https://github.com/ianrastall/offline-maps-c17/releases/latest) and run it. It is for 64-bit Windows 10 or 11, installs for the current user, needs no administrator rights, and adds **Offline Maps C17** to the Start menu. It is not signed, so Windows may warn about it.
+
+It comes with a simple map of the world. For streets, press **Maps…** at the bottom right, choose a country or region and press **Download**. If you already have Offline Maps, its maps are used as they are. All detailed maps together take 140 GB; most countries take far less.
+
+**Downloading is new** and has been tested with a made-up server only. If something goes wrong, please [say so](https://github.com/ianrastall/offline-maps-c17/issues).
+
+## What it does
 
 It shows the maps on your disk, those of Offline Maps included, and a map of the world where there are none. Terrain shading, contour lines, public lands, flood zones, campgrounds, shelters, drinking water, toilets, fuel and charging are drawn where they are installed. You can search all of it for towns, streets, addresses and places, and save places of your own. Maps, and all that is laid on them, can be downloaded and updated in the program. What is still to come is in [the plan](docs/migration.md).
 
@@ -20,11 +30,11 @@ Drag to move, scroll or double-click to zoom. **A−** and **A+** make the text 
 
 When the program first runs, it lists all cities, towns and villages in the background. For all regions of the world that takes several minutes and 95 MB. Until then, places far away take longer to find.
 
- Ctrl+F goes to the search box. F11 fills the screen, Esc leaves it. The arrow keys, + and − and Home work too.
+Ctrl+F goes to the search box. F11 fills the screen, Esc leaves it. The arrow keys, + and − and Home work too.
 
 ## Building
 
-With MSVC, the Windows SDK, Qt 6.12, CMake and Ninja set up:
+This needs Visual Studio 2026 with C++, CMake 3.28, Ninja, PowerShell 7 and Qt 6.12 for MSVC (x64). In an x64 developer prompt of Visual Studio, with `Qt6_ROOT` set to the folder of Qt:
 
 ```powershell
 cmake --preset windows-msvc-release
@@ -32,9 +42,7 @@ cmake --build --preset windows-msvc-release
 ctest --preset windows-msvc-release
 ```
 
-In the Oberon workspace: `pwsh -NoProfile -File D:\oberon\build.ps1 offline-maps Release`. Then `tools\preview.ps1` puts a copy that runs by itself into `build\preview`.
-
-`installer\build.ps1` builds, tests and makes `OfflineMapsC17Setup.exe` with Inno Setup 6. It installs for the current user only, beside Offline Maps and without changing it. `installer\test.ps1` tries installing, updating and removing in a scratch folder. Removing the program keeps settings and saved places.
+`tools\preview.ps1` puts a copy that runs by itself into `build\preview`. `installer\build.ps1` builds, tests and makes `OfflineMapsC17Setup.exe` (needs Inno Setup 6). It installs beside Offline Maps and without changing it. `installer\test.ps1` tries installing, updating and removing in a scratch folder. Removing the program keeps settings and saved places. See [HANDOFF.md](HANDOFF.md) for how it fits together.
 
 ## Licence
 
