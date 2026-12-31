@@ -23,7 +23,7 @@ The Android app stays in the old repository, with the Rust core it shares.
 2. **Finding.** Search for towns, streets, addresses and places with the indexes that are already on disk, and the saved places. *Done 30 December 2026.*
 3. **What lies on the map.** Fuel, charging and outdoor places, terrain shading, contour lines, flood zones, public lands. Each has a switch under **Layers**. *Done 30 December 2026, before step 2. Symbols for food, shops, sights, hotels and services followed in 0.4.0.*
 4. **Installable.** Notices, per-user installer with its own Start entry **Offline Maps C17**. *Done 30 December 2026; the size of the text followed in 0.7.0.*
-5. **Looking after maps.** Downloads and updates of the detailed maps with their search, and of terrain, stations, addresses, flood zones and lands: *built 30 December 2026, not yet tried with a real download.* Then: removing maps; import and export; saving a map picture.
+5. **Looking after maps.** Downloads and updates of the detailed maps with their search, and of terrain, stations, addresses, flood zones and lands: *built and tried with real downloads of small regions 30 December 2026.* Then: removing maps; import and export; saving a map picture.
 6. **Replacing the original.** Only once steps 2 to 5 are done.
 
 ## Different on purpose or not there yet

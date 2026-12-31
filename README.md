@@ -14,7 +14,7 @@ Download `OfflineMapsC17Setup.exe` from the [latest release](https://github.com/
 
 It comes with a simple map of the world. For streets, press **Maps…** at the bottom right, choose a country or region and press **Download**. If you already have Offline Maps, its maps are used as they are. All detailed maps together take 140 GB; most countries take far less.
 
-**Downloading is new** and has been tested with a made-up server only. If something goes wrong, please [say so](https://github.com/ianrastall/offline-maps-c17/issues).
+**Downloading** was tested with the real servers on 30 December 2026: maps, addresses and places, terrain, and flood zones and lands, for regions of up to 93 MB, also after an interruption. Much larger maps have not been tried yet. In version 0.7.0 a map from Geofabrik may be refused, because two of its six servers currently turn down every map. A later try may reach one that works. If something else goes wrong, please [say so](https://github.com/ianrastall/offline-maps-c17/issues).
 
 ## What it does
 
