@@ -2,6 +2,8 @@
 #include "offline_maps.h"
 #include <QByteArray>
 #include <QDate>
+#include <QMutex>
+#include <QNetworkRequest>
 #include <QString>
 #include <QUrl>
 #include <array>
@@ -55,6 +57,7 @@ public:
     using Stop = std::function<bool()>;
     struct Settings {                                    // other than usual in tests only
         QString server;                                  // instead of all others
+        QStringList doors;                               // the addresses at which it can be reached, for Geofabrik
         int patience = 60'000;                           // milliseconds without a byte
         qint64 spare = qint64(256) << 20;                // left free on the disk
     };
@@ -70,5 +73,9 @@ private:
     Outcome load(const Job &job, const Remote &remote, Remote &got) const;
     Outcome getTerrain(const QString &folder, const Wanted &w, const Tell &tell, const Stop &stop) const;
     QUrl there(const QUrl &url) const;
+    QNetworkRequest ask(const QUrl &url) const;
+    void openDoor(const QUrl &url, const Stop &stop) const;
     const Settings set_;
+    mutable QMutex mutex_;
+    mutable QString door_;                               // the address of Geofabrik that is asked, or none in particular
 };

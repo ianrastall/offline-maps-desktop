@@ -504,10 +504,14 @@ static sqlite3 *open_heights(const char *file, bool fresh, spot *w, size_t n) {
     if (!ok) { sqlite3_close(db); db = NULL; }
     return db;
 }
+/* Making sure that something is on a hard disk takes up to a second, longer than fetching it. So this is done every few seconds,
+   and at the end or when it is stopped. A power failure costs what came since. */
+#define SAVE_EVERY 5000
 static om_status load_heights(sqlite3 *db, const om_archive *from, const spot *w, size_t n, om_progress tell, void *with, asked *a) {
     unsigned char *data = malloc(AT_ONCE);
     sqlite3_stmt *q = NULL;
-    uint64_t all = 0, done = 0;
+    uint64_t all = 0, done = 0, saved = 0;
+    bool unsaved = false;
     om_status s = !data ? OM_ERR_MEMORY : sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?)", -1, &q, NULL) == SQLITE_OK ? OM_OK : OM_ERR_IO;
 #define AGAIN(i) ((i) && w[i].from == w[(i) - 1].from && w[i].length == w[(i) - 1].length)       /* several squares share one picture, of the sea for instance */
     for (size_t i = 0; i < n; ++i) { if (!AGAIN(i)) all += w[i].length; if (!AGAIN(i) && w[i].here) done += w[i].length; }
@@ -522,11 +526,19 @@ static om_status load_heights(sqlite3 *db, const om_archive *from, const spot *w
         if (give_up(a)) { s = OM_STOPPED; break; }
         s = from->fetch(from->with, begin, (uint32_t)(end - begin), data);
         if (s != OM_OK) break;
-        if (!run_sql(db, "BEGIN")) { s = OM_ERR_IO; break; }
+        for (size_t k = i; k <= last; ++k) {
+            const unsigned char *p = data + (w[k].from - begin);
+            if (!w[k].here && (w[k].length < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WEBP", 4))) s = OM_ERR_FORMAT;
+        }
+        if (s != OM_OK) break;
+        if (!unsaved) {
+            if (!run_sql(db, "BEGIN")) { s = OM_ERR_IO; break; }
+            unsaved = true;
+            saved = GetTickCount64();
+        }
         for (size_t k = i; s == OM_OK && k <= last; ++k) {
             const unsigned char *p = data + (w[k].from - begin);
             if (w[k].here) continue;
-            if (w[k].length < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WEBP", 4)) { s = OM_ERR_FORMAT; break; }
             sqlite3_bind_int(q, 1, w[k].z);
             sqlite3_bind_int(q, 2, w[k].x);
             sqlite3_bind_int(q, 3, (1 << w[k].z) - 1 - w[k].y);
@@ -535,9 +547,14 @@ static om_status load_heights(sqlite3 *db, const om_archive *from, const spot *w
             sqlite3_reset(q);
             if (!AGAIN(k)) done += w[k].length;
         }
-        if (!run_sql(db, s == OM_OK ? "COMMIT" : "ROLLBACK") && s == OM_OK) s = OM_ERR_IO;
+        if (s == OM_OK && GetTickCount64() - saved >= SAVE_EVERY) {
+            unsaved = false;
+            if (!run_sql(db, "COMMIT")) s = OM_ERR_IO;
+        }
         i = last + 1;
     }
+    /* Also what came before the connection broke or somebody stopped it. If it is the disk that fails, SQLite takes back what is not whole. */
+    if (!sqlite3_get_autocommit(db) && !run_sql(db, "COMMIT") && s == OM_OK) s = OM_ERR_IO;
 #undef AGAIN
     if (s == OM_OK && tell) tell(with, OM_STEP_LOAD, all, all);
     sqlite3_finalize(q);

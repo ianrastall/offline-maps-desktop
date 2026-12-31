@@ -123,7 +123,7 @@ QString MapsModel::explain(const Outcome &o, const QString &server) {
     switch (o.trouble) {
         case Trouble::Stopped: return tr("Stopped; it goes on from there next time");
         case Trouble::Busy: return tr("Another program is updating it");
-        case Trouble::Refused: return tr("%1 refuses this computer").arg(server);
+        case Trouble::Refused: return tr("%1 refuses to send it").arg(server);
         case Trouble::Missing: return tr("%1 does not have it").arg(server);
         case Trouble::Network: return tr("No connection to %1").arg(server);
         case Trouble::Disk: return tr("It could not be written to the disk");
@@ -221,7 +221,7 @@ void MapsModel::check() {
             if (!kinds.isEmpty()) parts << tr("Newer versions: %1 (%2).").arg(kinds.join(", "), sizeText(bytes));
             else if (stop->load()) parts << tr("Stopped.");
             else if (!unknown) parts << tr("Everything is up to date.");
-            for (const auto &[server, count] : *refused) parts << tr("%1 refuses to answer this computer, so %2 could not be checked. Please try again another day.").arg(server, filesText(count));
+            for (const auto &[server, count] : *refused) parts << tr("%1 refuses to answer, so %2 could not be checked. Please try again later.").arg(server, filesText(count));
             if (*broken) parts << (tr("%1 could not be checked.").arg(filesText(*broken)));
             say(parts.join(' '));
         });

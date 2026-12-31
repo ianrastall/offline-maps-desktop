@@ -37,8 +37,8 @@ public:
     std::vector<QByteArray> asked;                       // "GET /path bytes=1-"
     int breakAt = -1;                                    // the connection breaks at this request with a body
     int refusing = 0;                                    // a status for everything
-    Server() {
-        server_.listen(QHostAddress::LocalHost);
+    explicit Server(const char *at = "127.0.0.1", quint16 port = 0) {
+        expect(server_.listen(QHostAddress(at), port), "the server listens");
         QObject::connect(&server_, &QTcpServer::newConnection, &server_, [this] {
             while (QTcpSocket *s = server_.nextPendingConnection()) {
                 QObject::connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
@@ -50,6 +50,7 @@ public:
             }
         });
     }
+    quint16 port() const { return server_.serverPort(); }
     QString address() const { return QString("http://127.0.0.1:%1").arg(server_.serverPort()); }
     int count(const QByteArray &start) const { return int(std::ranges::count_if(asked, [&](const QByteArray &a) { return a.startsWith(start); })); }
 private:
@@ -272,10 +273,10 @@ static void several(const QString &source, const QString &scratch) {
     server.asked.clear();
     m.get({row("mc"), row("li"), row("lu")});
     until(idle, "refused");
-    expect(server.asked.size() == 1 && state("mc").contains("refuses") && state("li").isEmpty() && m.doing().contains("Geofabrik refuses this computer"), "refused, and the others are not tried");
+    expect(server.asked.size() == 1 && state("mc").contains("refuses") && state("li").isEmpty() && m.doing().contains("Geofabrik refuses to send it"), "refused, and the others are not tried");
     m.check();
     until(idle, "asked again");
-    expect(m.newer(OM_KIND_MAP) == 0 && m.doing().contains("Geofabrik refuses to answer this computer, so 1 file could not be checked"), "says that it could not find out");
+    expect(m.newer(OM_KIND_MAP) == 0 && m.doing().contains("Geofabrik refuses to answer, so 1 file could not be checked"), "says that it could not find out");
     std::vector<Wanted> many;
     for (int i = 0; i < om_offer_count(); ++i) many.push_back({om_offer_at(i), OM_KIND_MAP, {}, {}});
     server.asked.clear();
@@ -302,6 +303,33 @@ static void several(const QString &source, const QString &scratch) {
     expect(readBegun(maps, "ad", OM_KIND_MAP).here > 0, "closed in the middle, and the beginning is kept");
 }
 
+
+// ---- One name, several servers, and some of them refuse ----
+static void doors(const QString &source, const QString &scratch) {
+    int at = 0;
+    while (qstrcmp(om_offer_at(at).id, "ad")) ++at;
+    const om_offer ad = om_offer_at(at);
+    const QByteArray path = QUrl(ad.url).path().toUtf8();
+    Server one, two("127.0.0.2", one.port());
+    for (Server *s : {&one, &two}) s->files[path].body = package(source, scratch, "1");
+    const auto tell = [](Downloads::Step, qint64, qint64) {};
+    const auto go = [] { return false; };
+    const Downloads d({.server = one.address(), .doors = {"127.0.0.1", "127.0.0.2"}, .patience = 1500});
+    one.refusing = 403;
+    expect(d.get(scratch + "/doors", ad, OM_KIND_MAP, tell, go).trouble == Trouble::None && one.count("HEAD") == 1 && one.count("GET") == 0 && two.count("GET") == 1, "the other server sends it");
+    one.asked.clear();
+    two.asked.clear();
+    std::vector<Wanted> some{{ad, OM_KIND_MAP, readInstalled(scratch + "/doors", "ad", OM_KIND_MAP), {}}};
+    Outcome o{.trouble = Trouble::Busy};
+    d.look(some, [&](size_t, const Outcome &a) { o = a; }, go);
+    expect(o.trouble == Trouble::None && o.same && one.asked.size() == 1, "and says that there is nothing newer");
+    two.refusing = 403;
+    d.look(some, [&](size_t, const Outcome &a) { o = a; }, go);
+    expect(o.trouble == Trouble::Refused, "if all refuse, that is the answer");
+    one.asked.clear();
+    two.asked.clear();
+    expect(d.get(scratch + "/doors2", ad, OM_KIND_MAP, tell, go).trouble == Trouble::Refused && one.asked.size() + two.asked.size() <= 3, "without asking again and again");
+}
 
 // ---- What goes with a map ----
 static om_offer offerOf(const char *id) { int i = 0; while (i < om_offer_count() && qstrcmp(om_offer_at(i).id, id)) ++i; return om_offer_at(i); }
@@ -524,6 +552,15 @@ static void rest(const QString &source, const QString &scratch) {
     const int before = server.count("GET");
     expect(run(OM_KIND_TERRAIN).trouble == Trouble::None && server.count("GET") < 3 + pictures && before + server.count("GET") <= 2 * 3 + pictures + 1 && readInstalled(maps, "us-co", OM_KIND_TERRAIN)->version != here->version && !readBegun(maps, "us-co", OM_KIND_TERRAIN).here, "and goes on from there");
     expect(tidy(OM_KIND_TERRAIN) == 0, "one terrain is left");
+    w.etag = "\"later\"";
+    w.modified = "Tue, 15 Dec 2026 04:08:42 GMT";
+    server.asked.clear();
+    o = d.get(maps, co, OM_KIND_TERRAIN, [&](Downloads::Step, qint64, qint64) { if (server.count("GET") >= 5) server.refusing = 403; }, go);
+    const int had = server.count("GET");
+    server.refusing = 0;
+    expect(o.trouble == Trouble::Refused && had >= 5, "the server gives up in the middle of the terrain");
+    expect(run(OM_KIND_TERRAIN).trouble == Trouble::None && server.count("GET") < 3 + pictures && had + server.count("GET") <= 2 * 3 + pictures + 2, "and what had come is kept");
+    expect(tidy(OM_KIND_TERRAIN) == 0, "still one terrain");
     here = readInstalled(maps, "us-co", OM_KIND_TERRAIN);
     const auto fails = [&](Trouble t, const char *what) { const Trouble got = run(OM_KIND_TERRAIN).trouble; expect(got == t && readInstalled(maps, "us-co", OM_KIND_TERRAIN)->version == here->version, what); if (got != t) fprintf(stderr, "  %d\n", int(got)); };
     w.etag = "\"3\"";
@@ -594,23 +631,42 @@ int main(int argc, char **argv) {
         Downloads().look(some, [&](size_t i, const Outcome &o) { printf("%s %s: %d, %lld bytes, %s, %s\n", some[i].offer.id, qPrintable(MapsModel::title(some[i].kind)), int(o.trouble), o.remote.length, o.remote.etag.constData(), o.remote.modified.constData()); }, [] { return false; });
         return 0;
     }
-    if (app.arguments().value(2) == "--here") {          // by hand: the same about the terrain, flood zones and lands in a map folder, which is only read
+    if (app.arguments().value(2) == "--here") {          // by hand: the same about all but the places in a map folder, which is only read
         std::vector<Wanted> some;
-        for (int i = 0; i < om_offer_count(); ++i) for (om_kind k : {OM_KIND_TERRAIN, OM_KIND_LANDS}) {
+        for (int i = 0; i < om_offer_count(); ++i) for (om_kind k : {OM_KIND_MAP, OM_KIND_TERRAIN, OM_KIND_LANDS}) {
             const om_offer o = om_offer_at(i);
             const auto here = readInstalled(app.arguments().value(3), o.id, k), map = readInstalled(app.arguments().value(3), o.id, OM_KIND_MAP);
             if (here) some.push_back({o, k, here, map ? map->area : std::nullopt});
         }
         int same[OM_KINDS] = {}, newer[OM_KINDS] = {}, silent[OM_KINDS] = {};
         Downloads().look(some, [&](size_t i, const Outcome &o) { ++(o.trouble != Trouble::None ? silent : o.same ? same : newer)[some[i].kind]; if (o.trouble == Trouble::None && !o.same) printf("newer: %s %s\n", some[i].offer.id, qPrintable(MapsModel::title(some[i].kind))); }, [] { return false; });
-        for (om_kind k : {OM_KIND_TERRAIN, OM_KIND_LANDS}) printf("%s: %d up to date, %d newer, %d without an answer\n", qPrintable(MapsModel::title(k)), same[k], newer[k], silent[k]);
+        for (om_kind k : {OM_KIND_MAP, OM_KIND_TERRAIN, OM_KIND_LANDS}) printf("%s: %d up to date, %d newer, %d without an answer\n", qPrintable(MapsModel::title(k)), same[k], newer[k], silent[k]);
         return 0;
+    }
+    if (app.arguments().value(2) == "--get") {           // by hand: really gets everything there is for some regions, into the folder given: --get <folder> <ids>
+        const Downloads d;
+        int bad = 0;
+        for (const QString &id : app.arguments().mid(4)) for (int i = 0; i < om_offer_count(); ++i) if (id == om_offer_at(i).id) for (int k = 0; k < OM_KINDS; ++k) {
+            const om_offer o = om_offer_at(i);
+            if (!o.bytes[k]) continue;
+            t.restart();
+            qint64 loaded = 0;
+            int last = -1;
+            QString when;
+            const Outcome a = d.get(app.arguments().value(3), o, om_kind(k), [&](Downloads::Step s, qint64 done, qint64) { if (s == Downloads::Loading) loaded = done; if (s != last) { last = s; when += QString(" %1@%2").arg(s).arg(double(t.elapsed()) / 1000, 0, 'f', 1); } }, [] { return false; });
+            bad += a.trouble != Trouble::None;
+            printf("%s %s: trouble %d, same %d, %.1f MB in %.1f s (steps%s), of %s\n", o.id, qPrintable(MapsModel::title(om_kind(k))), int(a.trouble), a.same, double(loaded) / 1e6, double(t.elapsed()) / 1000, qPrintable(when), qPrintable(a.remote.date().toString(Qt::ISODate)));
+            fflush(stdout);
+        }
+        return bad;
     }
     expect(dateOf("Sat, 14 Nov 2026 04:08:42 GMT") == QDate(2026, 11, 14) && !dateOf("soon").isValid(), "dates of the web");
     single(source, scratch.path());
     printf("one map: %lld ms\n", t.restart());
     several(source, scratch.path());
     printf("several: %lld ms\n", t.restart());
+    doors(source, scratch.path());
+    printf("several servers: %lld ms\n", t.restart());
     rest(source, scratch.path());
     printf("what goes with a map: %lld ms\n", t.elapsed());
     printf("%d failures\n", failures);

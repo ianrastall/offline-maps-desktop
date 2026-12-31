@@ -4,6 +4,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QHash>
+#include <QHostInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
@@ -15,6 +16,7 @@
 #include <QThread>
 #include <QTimeZone>
 #include <QTimer>
+#include <algorithm>
 #include <io.h>
 #include <memory>
 
@@ -23,6 +25,7 @@ constexpr int atOnce = 4;
 constexpr qint64 largest = qint64(8) << 30;
 const QString releases = "https://github.com/ianrastall/offline-maps/releases/download/", placesList = releases + "extras/manifest.json", world = "https://download.mapterhorn.com/planet.pmtiles";
 constexpr int placesFormat = 2;
+bool ofGeofabrik(const QUrl &url) { return url.host() == "download.geofabrik.de"; }
 
 QNetworkRequest asking(const QUrl &url, int patience) {
     QNetworkRequest r(url);
@@ -168,18 +171,57 @@ QUrl Downloads::home(const om_offer &o, om_kind kind) {
     return kind == OM_KIND_MAP ? QUrl(QString::fromUtf8(o.url)) : kind == OM_KIND_TERRAIN ? QUrl(world) : QUrl(releases + QString(kind == OM_KIND_PLACES ? "extras/%1-extras.sqlite" : "overlays/%1-overlays.mbtiles").arg(o.id));
 }
 QUrl Downloads::there(const QUrl &url) const { return set_.server.isEmpty() ? url : QUrl(set_.server + url.path()); }
+QNetworkRequest Downloads::ask(const QUrl &url) const {
+    QUrl to = there(url);
+    const QMutexLocker lock(&mutex_);
+    if (!ofGeofabrik(url) || door_.isEmpty()) return asking(to, set_.patience);
+    const QString name = to.host();
+    const QByteArray host = to.authority().toLatin1();
+    to.setHost(door_);
+    QNetworkRequest r = asking(to, set_.patience);
+    r.setRawHeader("Host", host);
+    r.setPeerVerifyName(name);                           // the certificate must still be that of Geofabrik
+    return r;
+}
+// Geofabrik has several servers under one name. In December 2026 two of six refused every map, while the others sent them.
+// This finds one that knows the file. If all refuse, that is the answer.
+void Downloads::openDoor(const QUrl &url, const Stop &stop) const {
+    if (!ofGeofabrik(url)) return;
+    QStringList doors = set_.doors;
+    if (set_.server.isEmpty()) {
+        auto all = QHostInfo::fromName(url.host()).addresses();
+        std::ranges::stable_sort(all, {}, [](const QHostAddress &a) { return a.protocol() != QAbstractSocket::IPv4Protocol; });      // not every computer reaches the others
+        for (const QHostAddress &a : all.first(std::min<qsizetype>(all.size(), 8))) doors << a.toString();
+    }
+    QNetworkAccessManager net;
+    for (const QString &door : doors) {
+        { const QMutexLocker lock(&mutex_); door_ = door; }
+        const std::unique_ptr<QNetworkReply> r(net.head(ask(url)));
+        await(*r, stop);
+        if (stop()) return;
+        if (const Trouble t = troubleOf(*r); t != Trouble::Refused && t != Trouble::Network) return;
+    }
+    const QMutexLocker lock(&mutex_);
+    door_.clear();
+}
 
 void Downloads::look(const std::vector<Wanted> &all, const std::function<void(size_t, const Outcome &)> &found, const Stop &stop) const {
     // One question answers it for all terrain, and one for all places.
-    struct Question { QUrl url; om_kind kind; std::vector<size_t> about; };
+    struct Question { QUrl url; om_kind kind; std::vector<size_t> about; QString host; };
     std::vector<Question> questions;
     size_t shared[OM_KINDS] = {};
     for (size_t i = 0; i < all.size(); ++i) {
         const om_kind kind = all[i].kind;
         const bool alone = kind == OM_KIND_MAP || kind == OM_KIND_LANDS;
-        if (alone || !shared[kind]) { questions.push_back({there(kind == OM_KIND_PLACES ? QUrl(placesList) : home(all[i].offer, kind)), kind, {}}); shared[kind] = questions.size(); }
+        if (alone || !shared[kind]) {
+            const QUrl url = kind == OM_KIND_PLACES ? QUrl(placesList) : home(all[i].offer, kind);
+            questions.push_back({url, kind, {}, there(url).host()});
+            shared[kind] = questions.size();
+        }
         questions[alone ? questions.size() - 1 : shared[kind] - 1].about.push_back(i);
     }
+    if (const auto q = std::ranges::find_if(questions, [](const Question &a) { return ofGeofabrik(a.url); }); q != questions.end()) openDoor(q->url, stop);
+    if (stop()) return;
     QNetworkAccessManager net;
     QEventLoop loop;
     QSet<QString> refused;
@@ -206,15 +248,15 @@ void Downloads::look(const std::vector<Wanted> &all, const std::function<void(si
     std::function<void()> more = [&] {
         while (running < atOnce && next < questions.size() && !stopped) {
             const Question &q = questions[next++];
-            if (refused.contains(q.url.host())) { answer(q, Trouble::Refused, {}, {}); continue; }
-            QNetworkReply *r = q.kind == OM_KIND_PLACES ? net.get(asking(q.url, set_.patience)) : net.head(asking(q.url, set_.patience));
+            if (refused.contains(q.host)) { answer(q, Trouble::Refused, {}, {}); continue; }
+            QNetworkReply *r = q.kind == OM_KIND_PLACES ? net.get(ask(q.url)) : net.head(ask(q.url));
             ++running;
             QObject::connect(r, &QNetworkReply::finished, &loop, [&, r] {
                 --running;
                 r->deleteLater();
                 if (!stopped) {
                     const Trouble t = troubleOf(*r);
-                    if (t == Trouble::Refused) refused.insert(q.url.host());
+                    if (t == Trouble::Refused) refused.insert(q.host);
                     answer(q, t, described(*r), q.kind == OM_KIND_PLACES ? r->read(8 << 20) : QByteArray());
                     more();
                 }
@@ -256,7 +298,7 @@ Outcome Downloads::load(const Job &job, const Remote &remote, Remote &got) const
     if (!writeStaged(staging, url, remote) || !file.open(QFile::ReadWrite) || !file.resize(from) || !file.seek(from)) return {.trouble = Trouble::Disk};
 
     QNetworkAccessManager net;
-    QNetworkRequest request = asking(there(QUrl(url)), set_.patience);
+    QNetworkRequest request = ask(QUrl(url));
     if (from) {
         request.setRawHeader("Range", "bytes=" + QByteArray::number(from) + "-");
         request.setRawHeader("If-Range", remote.etag);
@@ -420,7 +462,7 @@ Outcome Downloads::get(const QString &folder, const om_offer &offer, om_kind kin
         QNetworkAccessManager net;
         o = {};
         if (kind == OM_KIND_PLACES) {
-            const std::unique_ptr<QNetworkReply> r(net.get(asking(there(QUrl(placesList)), set_.patience)));
+            const std::unique_ptr<QNetworkReply> r(net.get(ask(QUrl(placesList))));
             await(*r, stop);
             if (stop()) return {.trouble = Trouble::Stopped};
             o.trouble = troubleOf(*r);
@@ -434,7 +476,8 @@ Outcome Downloads::get(const QString &folder, const om_offer &offer, om_kind kin
             }
         }
         if (o.trouble == Trouble::None) {
-            const std::unique_ptr<QNetworkReply> r(net.head(asking(there(url), set_.patience)));
+            openDoor(url, stop);
+            const std::unique_ptr<QNetworkReply> r(net.head(ask(url)));
             await(*r, stop);
             if (stop()) return {.trouble = Trouble::Stopped};
             o = {.trouble = troubleOf(*r), .remote = described(*r)};

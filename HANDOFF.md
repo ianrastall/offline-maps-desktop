@@ -1,6 +1,6 @@
 # Handoff
 
-**State** 30 December 2026: version 0.7.0, steps 1 to 4 of [the plan](docs/migration.md) and the downloads of step 5. It is published at <https://github.com/ianrastall/offline-maps-c17>. The original at <https://github.com/ianrastall/offline-maps> also serves the places, flood zones, lands and some of the maps: its releases `extras`, `overlays` and those of the maps must stay. Release and Debug 7/7.
+**State** 30 December 2026: version 0.7.1 (published so far: 0.7.0), steps 1 to 4 of [the plan](docs/migration.md) and the downloads of step 5. It is published at <https://github.com/ianrastall/offline-maps-c17>. The original at <https://github.com/ianrastall/offline-maps> also serves the places, flood zones, lands and some of the maps: its releases `extras`, `overlays` and those of the maps must stay. Release and Debug 7/7.
 
 ## How it fits together
 
@@ -25,9 +25,10 @@
 - `near` is a macro of `windows.h`; hence `om_hit.within`.
 - Letters are compared with the ICU of Windows (`icu.dll`, from Windows 10 1903).
 - Map packages are opened with `immutable=1` through the SQLite in Windows (`winsqlite3`): no locks, no writing. Keep it so. Only `store.c` and `downloads.cpp` write into the map folder. Test them with folders of their own, never with the maps of the user. Another program, such as a virus scanner, may have a new file open for a moment: `files_windows.c` tries again for half a second.
-- Geofabrik has six servers under one name. On 30 December 2026 two of them (95.216.115.161 and 95.216.72.97) answered 403 for every map file, the others sent them. Which one a computer gets is chance. Real downloads of all four kinds were tried that day for us-dc, ad, li, american-oceania-w, mu and nl-utrecht (93 MB), also cut off and taken up again. What could be compared with the copies in the map folder of the original was the same.
+- Geofabrik has six servers under one name. On 30 December 2026 two of them (95.216.115.161 and 95.216.72.97) answered 403 for every map file, the others sent them. Which one a computer gets is chance, so `Downloads::openDoor` finds one that answers, by its address, and the certificate is still checked against the name. Real downloads of all four kinds were tried that day for us-dc, ad, li, american-oceania-w, mu and nl-utrecht (93 MB), also cut off and taken up again. What could be compared with the copies in the map folder of the original was the same.
 - Since December 2026 each map of Geofabrik is in a folder of its own; `tools/words.py` changes the addresses.
-- `downloads_test <source folder> --ask mc us-co` asks the real servers and downloads nothing; `--here <map folder>` does so for the terrain, flood zones and lands that are in that folder.
+- `downloads_test <source folder> --ask mc us-co` asks the real servers and downloads nothing; `--here <map folder>` does so for all but the places in that folder (34 seconds for 760 files); `--get <folder> <ids>` really downloads everything there is for these regions into that folder.
+- Forcing data to a hard disk takes up to a second or more, longer than fetching a piece of terrain. `load_heights` therefore commits every five seconds, and when it stops for any reason.
 - Our index of ten maps has the same entries as that of the original. Of three long streets or streams in Delaware it takes another point, and of a few words "I" in Greece and Cyprus it notes "interstate" differently.
 - Visual C++ 14.52 at `/O2` takes the wrong branch for `if (kind < 2) … else if (kind == 3) …` on two bits just read. In `webp.c` that is a `switch`, which it gets right: leave it so. GCC and Clang, also with the undefined-behaviour checks, were right with both.
 - In the table of `labels.c`, `least` is an area for water but a zoom for symbols.
