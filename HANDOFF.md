@@ -1,6 +1,6 @@
 # Handoff
 
-**State** 30 December 2026: version 0.7.1 (published so far: 0.7.0), steps 1 to 4 of [the plan](docs/migration.md) and the downloads of step 5. It is published at <https://github.com/ianrastall/offline-maps-c17>. The original at <https://github.com/ianrastall/offline-maps> also serves the places, flood zones, lands and some of the maps: its releases `extras`, `overlays` and those of the maps must stay. Release and Debug 7/7.
+**State** 30 December 2026: version 0.7.1, steps 1 to 4 of [the plan](docs/migration.md) and the downloads of step 5. It is published at <https://github.com/ianrastall/offline-maps-c17>. The original at <https://github.com/ianrastall/offline-maps> also serves the places, flood zones, lands and some of the maps: its releases `extras`, `overlays` and those of the maps must stay. Release and Debug 7/7.
 
 ## How it fits together
 
